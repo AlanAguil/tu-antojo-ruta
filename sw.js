@@ -1,21 +1,13 @@
-// ---------------------------------------------------------------------------
-// Módulo 1: App Shell, estrategias de caché, TTL y limpieza FIFO
-// (la sincronización en segundo plano la agrega el módulo 3)
-// ---------------------------------------------------------------------------
-
-// Cachés versionadas
 const CACHE_SHELL = 'app-shell-v1';
 const CACHE_CATALOGOS = 'catalogos-v1';
 const CACHE_IMAGENES = 'imagenes-v1';
 const CACHE_HISTORIAL = 'historial-v1';
 
-// Límites y tiempos de vida
 const LIMITE_IMAGENES = 30;
-const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; // 24 horas en segundos
-const TTL_PRODUCTOS = 12 * 60 * 60;        // 12 horas en segundos
-const TTL_IMAGENES = 12 * 60 * 60;         // 12 horas en segundos
+const TTL_ESTABLECIMIENTOS = 24 * 60 * 60;
+const TTL_PRODUCTOS = 12 * 60 * 60;
+const TTL_IMAGENES = 12 * 60 * 60;
 
-// App Shell: vistas, estilos, iconos y módulos JS
 const ARCHIVOS_SHELL = [
   './index.html',
   './styles.css',
@@ -28,10 +20,6 @@ const ARCHIVOS_SHELL = [
   './icons/icon-512.png'
 ];
 
-// ---------------------------------------------------------------------------
-// Ciclo de vida
-// ---------------------------------------------------------------------------
-
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_SHELL)
@@ -40,7 +28,6 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Limpia las cachés obsoletas con Promise.all()
 self.addEventListener('activate', (event) => {
   const listaBlanca = [CACHE_SHELL, CACHE_CATALOGOS, CACHE_IMAGENES, CACHE_HISTORIAL];
 
@@ -58,10 +45,6 @@ self.addEventListener('activate', (event) => {
       .then(() => self.clients.claim())
   );
 });
-
-// ---------------------------------------------------------------------------
-// Enrutado de peticiones
-// ---------------------------------------------------------------------------
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') {
@@ -90,23 +73,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Resto de rutas del mismo origen: App Shell
   if (url.origin === location.origin) {
     event.respondWith(cacheFirst(event.request));
   }
 });
 
-// ---------------------------------------------------------------------------
-// Estrategias
-// ---------------------------------------------------------------------------
-
-// Cache First simple para el App Shell
 function cacheFirst(request) {
   return caches.match(request)
     .then((respuestaCache) => respuestaCache || fetch(request));
 }
 
-// Cache First con TTL (x-sw-timestamp). Si venció, se refresca desde la red.
 function cacheFirstConTtl(request, nombreCache, ttlSegundos) {
   return caches.match(request)
     .then((respuestaCache) => {
@@ -129,13 +105,11 @@ function cacheFirstConTtl(request, nombreCache, ttlSegundos) {
             });
         })
         .catch(() => {
-          // Sin red: se usa lo guardado aunque haya vencido
           return respuestaCache || new Response('', { status: 503 });
         });
     });
 }
 
-// Network First para el historial
 function networkFirst(request) {
   return fetch(request)
     .then((respuestaRed) => {
@@ -160,11 +134,6 @@ function networkFirst(request) {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Utilidades de TTL y FIFO
-// ---------------------------------------------------------------------------
-
-// Copia la respuesta agregando la cabecera x-sw-timestamp con la hora actual
 function crearRespuestaConTimestamp(respuestaOriginal) {
   const nuevasCabeceras = new Headers(respuestaOriginal.headers);
   nuevasCabeceras.append('x-sw-timestamp', Date.now().toString());
@@ -179,7 +148,6 @@ function crearRespuestaConTimestamp(respuestaOriginal) {
     });
 }
 
-// Compara la edad del recurso contra su tiempo de vida
 function esRespuestaFresca(respuesta, maxSegundos) {
   const timestampGuardado = respuesta.headers.get('x-sw-timestamp');
   if (!timestampGuardado) {
@@ -190,7 +158,6 @@ function esRespuestaFresca(respuesta, maxSegundos) {
   return edadSegundos < maxSegundos;
 }
 
-// FIFO: elimina el elemento más antiguo mientras se pase del máximo
 function limpiarCacheLimitado(nombreCache, maxElementos) {
   return caches.open(nombreCache)
     .then((cache) => {
