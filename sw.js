@@ -59,18 +59,18 @@ self.addEventListener('fetch', (event) => {
 
     // Catálogos: Cache First con TTL
     if (url.pathname.includes('/api/establecimientos')) {
-        event.respondWith(cacheFirstEvolucionado(event.request, CACHE_CATALOGOS, TTL_ESTABLECIMIENTOS));
+        event.respondWith(cacheFirstTTL(event.request, CACHE_CATALOGOS, TTL_ESTABLECIMIENTOS));
         return;
     }
 
     if (url.pathname.includes('/api/productos')) {
-        event.respondWith(cacheFirstEvolucionado(event.request, CACHE_CATALOGOS, TTL_PRODUCTOS));
+        event.respondWith(cacheFirstTTL(event.request, CACHE_CATALOGOS, TTL_PRODUCTOS));
         return;
     }
 
     // Imágenes: Cache First con TTL y FIFO
-    if (event.request.destination === 'image' && url.pathname.includes('/imagenes/')) {
-        event.respondWith(cacheFirstEvolucionado(event.request, CACHE_IMAGENES, TTL_IMAGENES));
+    if (url.pathname.includes('/imagenes/')) {
+        event.respondWith(cacheFirstTTL(event.request, CACHE_IMAGENES, TTL_IMAGENES));
         return;
     }
 
@@ -139,7 +139,7 @@ function esRespuestaFresca(respuesta, maxSegundos) {
     return diferenciaSegundos < maxSegundos;
 }
 
-function cacheFirstEvolucionado(request, nombreCache, ttlSegundos) {
+function cacheFirstTTL(request, nombreCache, ttlSegundos) {
     return caches.match(request)
         .then((respuestaCache) => {
             // 1. Evaluar si existe en caché y si aún está fresca según el TTL inyectado
@@ -156,7 +156,6 @@ function cacheFirstEvolucionado(request, nombreCache, ttlSegundos) {
                     if (respuestaRed.status !== 200) {
                         return respuestaRed;
                     }
-
                     // Inyectar timestamp antes de almacenar en la Cache API
                     return crearRespuestaConTimestamp(respuestaRed)
                         .then((respuestaConTimestamp) => {
@@ -170,22 +169,19 @@ function cacheFirstEvolucionado(request, nombreCache, ttlSegundos) {
                         });
                 })
                 .catch(() => {
-                    // Sin red: se entrega lo guardado aunque haya vencido, o error 503 en JSON
-                    return respuestaCache || new Response(
+                    // Fallback si no hay red y no hay datos guardados
+                    return new Response(
                         JSON.stringify({
                             error: true,
-                            mensaje: 'Servicio no disponible sin red'
+                            mensaje: 'La conexión falló y los datos locales no existen.'
                         }),
-                        {
-                            status: 503,
-                            headers: { 'Content-Type': 'application/json' }
-                        }
+                        { status: 404, headers: { 'Content-Type': 'application/json' } }
                     );
                 });
         });
 }
 
-function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
+function networkFirst(request, nombreCache, ttlSegundos) {
     return fetch(request)
         .then((respuestaRed) => {
             if (respuestaRed.status === 200) {

@@ -28,16 +28,8 @@ window.addEventListener('appinstalled', () => {
   document.getElementById('btn-instalar').hidden = true;
 });
 
-function esIos() {
-  return /iphone|ipad|ipod/i.test(navigator.userAgent);
-}
-
-function estaInstalada() {
-  return window.navigator.standalone === true ||
-    window.matchMedia('(display-mode: standalone)').matches;
-}
-
-if (esIos() && !estaInstalada()) {
+// Solo Safari en iOS tiene la propiedad navigator.standalone (false si no está instalada)
+if ('standalone' in navigator && !navigator.standalone) {
   document.getElementById('aviso-ios').hidden = false;
 }
 
