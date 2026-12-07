@@ -4,9 +4,9 @@ const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
 const ENDPOINT_VISITAS = `${URL_API}/visitas`;
 
 const CACHE_SHELL = 'app-shell-v4';
-const CACHE_CATALOGOS = 'catalogos-v1';
-const CACHE_IMAGENES = 'imagenes-v1';
-const CACHE_HISTORIAL = 'historial-v1';
+const CACHE_CATALOGOS = 'catalogos-v2';
+const CACHE_IMAGENES = 'imagenes-v2';
+const CACHE_HISTORIAL = 'historial-v2';
 const LIMITE_IMAGENES = 30; 
 const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; 
 const TTL_PRODUCTOS = 12 * 60 * 60; 
