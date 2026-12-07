@@ -146,3 +146,83 @@ main {
 #badge-precision.precision-aproximada {
   background: #fff3cd;
 }
+
+/* Modulo 4: rol, pedido y panel de supervision */
+#vista-rol,
+#vista-pedido,
+#vista-supervision {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 12px;
+  margin: 12px 0;
+}
+
+#vista-pedido h2,
+#vista-supervision h2 {
+  margin-top: 0;
+}
+
+#vista-rol label,
+#vista-pedido label {
+  display: block;
+  margin-top: 8px;
+}
+
+#vista-rol select,
+#vista-pedido select,
+#vista-pedido input,
+#vista-pedido > button,
+#vista-supervision > button {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  font-size: 1rem;
+}
+
+#lista-pedido li {
+  margin-bottom: 6px;
+}
+
+#aviso-credito {
+  background: #fff3cd;
+  border-radius: 6px;
+  padding: 8px;
+}
+
+#indicadores {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.indicador {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 8px;
+  text-align: center;
+}
+
+.indicador strong {
+  display: block;
+  font-size: 1.3rem;
+  color: #c0392b;
+}
+
+.indicador span {
+  font-size: 0.8rem;
+}
+
+#lista-bitacora .estado-pendiente {
+  color: #b9770e;
+}
+
+#lista-bitacora .estado-sincronizado {
+  color: #1e8449;
+}
+
+#lista-bitacora .estado-error {
+  color: #c0392b;
+}
