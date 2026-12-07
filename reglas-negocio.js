@@ -36,7 +36,7 @@ function validarCantidad(producto, cantidad) {
     }
 
     if (cantidad > producto.stockDisponible) {
-        return `la cantidad debe ser al menos ${producto.stockDisponible}`;
+        return `la cantidad máxima disponible es ${producto.stockDisponible}`;
     }
 
     return null;

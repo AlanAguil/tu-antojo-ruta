@@ -3,7 +3,7 @@ importScripts('./db-helper.js');
 const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
 const ENDPOINT_VISITAS = `${URL_API}/visitas`;
 
-const CACHE_SHELL = 'app-shell-v4';
+const CACHE_SHELL = 'app-shell-v5';
 const CACHE_CATALOGOS = 'catalogos-v2';
 const CACHE_IMAGENES = 'imagenes-v2';
 const CACHE_HISTORIAL = 'historial-v2';
