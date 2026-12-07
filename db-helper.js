@@ -1,585 +1,267 @@
-/*
- * db-helper.js — Módulo 2: Motor de Persistencia (IndexedDB + Patrón Outbox)
- * TuAntojo Ruta
- *
- * Mini-wrapper propio sobre IndexedDB:
- *   - 100% JavaScript Vanilla, sin librerías (sin Dexie, idb, PouchDB…).
- *   - Cero async/await: todo se construye con new Promise(), .then() y .catch().
- *   - Las operaciones se resuelven en tx.oncomplete (no en request.onsuccess),
- *     así la promesa solo se cumple cuando los datos ya quedaron escritos.
- *
- * Funciona tanto en la página (window) como dentro del Service Worker
- * (importScripts('./db-helper.js')), porque usa `self` y no toca el DOM.
- *
- * Stores:
- *   - catalogos       → establecimientos y productos para trabajar offline.
- *   - outbox_visitas  → visitas (pedido + anaquel + registro de visita) con estado.
- *   - bitacora_local  → registro de eventos (auditoría de cada cambio de estado).
- *
- * Estados de una visita: 'pendiente' → 'sincronizado'
- *                        'pendiente' → 'error' → 'pendiente' / 'sincronizado'
- * RN-07: una visita 'sincronizado' no se puede editar ni eliminar individualmente;
- *        solo se limpia con purgarSincronizados() ("Purgar Historial Sincronizado").
- */
-(function (global) {
-  'use strict';
+// Módulo 2: Motor de Persistencia (IndexedDB + Patrón Outbox)
+// Se carga en la página y en el Service Worker (importScripts), por eso no usa el DOM.
 
-  var DB_NOMBRE = 'tuantojo-ruta-db';
-  var DB_VERSION = 1;
+const DB_NAME = 'tuantojo-ruta-db';
+const DB_VERSION = 2;
+const STORE_CATALOGOS = 'catalogos';
+const STORE_OUTBOX = 'outbox_visitas';
+const STORE_BITACORA = 'bitacora_local';
 
-  var STORES = Object.freeze({
-    CATALOGOS: 'catalogos',
-    OUTBOX: 'outbox_visitas',
-    BITACORA: 'bitacora_local'
-  });
+const ESTADOS = {
+  PENDIENTE: 'pendiente',
+  SINCRONIZADO: 'sincronizado',
+  ERROR: 'error'
+};
 
-  var ESTADOS = Object.freeze({
-    PENDIENTE: 'pendiente',
-    SINCRONIZADO: 'sincronizado',
-    ERROR: 'error'
-  });
+// Campo que identifica a cada elemento según el tipo de catálogo
+const ID_CATALOGO = {
+  establecimientos: 'idTienda',
+  productos: 'sku'
+};
 
-  // Campo que identifica a cada elemento según el tipo de catálogo
-  var ID_CATALOGO = Object.freeze({
-    establecimientos: 'idTienda',
-    productos: 'sku'
-  });
+function abrirDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
 
-  // Promesa de conexión compartida: se abre la base una sola vez
-  var conexion = null;
+    // Se ejecuta solo si la BD es nueva o sube de versión
+    request.onupgradeneeded = (event) => {
+      const db = event.target.result;
 
-  /* ------------------------------------------------------------------ */
-  /* Núcleo del wrapper                                                  */
-  /* ------------------------------------------------------------------ */
-
-  function crearEsquema(db) {
-    if (!db.objectStoreNames.contains(STORES.CATALOGOS)) {
-      // Clave compuesta [tipo, id] → un solo store para varios catálogos
-      var catalogos = db.createObjectStore(STORES.CATALOGOS, { keyPath: ['tipo', 'id'] });
-      catalogos.createIndex('por_tipo', 'tipo', { unique: false });
-    }
-
-    if (!db.objectStoreNames.contains(STORES.OUTBOX)) {
-      var outbox = db.createObjectStore(STORES.OUTBOX, { keyPath: 'folioLocal' });
-      outbox.createIndex('por_estado', 'estado', { unique: false });
-      outbox.createIndex('por_tienda', 'idTienda', { unique: false });
-      outbox.createIndex('por_fecha', 'fechaCreacion', { unique: false });
-    }
-
-    if (!db.objectStoreNames.contains(STORES.BITACORA)) {
-      var bitacora = db.createObjectStore(STORES.BITACORA, { keyPath: 'id', autoIncrement: true });
-      bitacora.createIndex('por_folio', 'folioLocal', { unique: false });
-      bitacora.createIndex('por_fecha', 'fecha', { unique: false });
-    }
-  }
-
-  function abrir() {
-    if (conexion) {
-      return conexion;
-    }
-
-    conexion = new Promise(function (resolve, reject) {
-      if (!global.indexedDB) {
-        reject(new Error('IndexedDB no está disponible en este navegador.'));
-        return;
+      // La versión 1 guardaba el estado en 'estado'; se recrea el outbox con 'estatusSync'
+      if (event.oldVersion < 2 && db.objectStoreNames.contains(STORE_OUTBOX)) {
+        db.deleteObjectStore(STORE_OUTBOX);
       }
 
-      var peticion = global.indexedDB.open(DB_NOMBRE, DB_VERSION);
+      if (!db.objectStoreNames.contains(STORE_CATALOGOS)) {
+        // Llave compuesta [tipo, id]: un solo store guarda tiendas y productos
+        const catalogos = db.createObjectStore(STORE_CATALOGOS, { keyPath: ['tipo', 'id'] });
+        catalogos.createIndex('por_tipo', 'tipo', { unique: false });
+      }
 
-      // Se ejecuta la primera vez o cuando sube DB_VERSION
-      peticion.onupgradeneeded = function (evento) {
-        crearEsquema(evento.target.result);
-      };
+      if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
+        const outbox = db.createObjectStore(STORE_OUTBOX, { keyPath: 'folioLocal' });
+        outbox.createIndex('por_estatusSync', 'estatusSync', { unique: false });
+      }
 
-      peticion.onsuccess = function (evento) {
-        var db = evento.target.result;
-
-        // Si otra pestaña abre una versión nueva, cerramos para no bloquearla
-        db.onversionchange = function () {
-          db.close();
-          conexion = null;
-        };
-
-        resolve(db);
-      };
-
-      peticion.onerror = function () {
-        conexion = null;
-        reject(peticion.error);
-      };
-
-      peticion.onblocked = function () {
-        console.warn('[DB] Apertura bloqueada: cierra las otras pestañas de TuAntojo Ruta.');
-      };
-    });
-
-    return conexion;
-  }
-
-  /*
-   * Ejecuta `trabajo(tx, fijarResultado, abortar)` dentro de una transacción.
-   * La promesa se resuelve en tx.oncomplete con el valor fijado,
-   * y se rechaza en tx.onerror / tx.onabort.
-   */
-  function transaccion(nombresStores, modo, trabajo) {
-    return abrir().then(function (db) {
-      return new Promise(function (resolve, reject) {
-        var tx;
-        var resultado;
-        var errorPropio = null;
-
-        try {
-          tx = db.transaction(nombresStores, modo);
-        } catch (err) {
-          reject(err);
-          return;
-        }
-
-        tx.oncomplete = function () {
-          resolve(resultado);
-        };
-
-        tx.onerror = function () {
-          reject(errorPropio || tx.error);
-        };
-
-        tx.onabort = function () {
-          reject(errorPropio || tx.error || new Error('Transacción abortada.'));
-        };
-
-        function fijarResultado(valor) {
-          resultado = valor;
-        }
-
-        function abortar(err) {
-          errorPropio = err;
-          try {
-            tx.abort();
-          } catch (e) {
-            reject(err);
-          }
-        }
-
-        try {
-          trabajo(tx, fijarResultado, abortar);
-        } catch (err) {
-          abortar(err);
-        }
-      });
-    });
-  }
-
-  // Recorre un cursor y llama a `alElemento(cursor)` por cada registro
-  function recorrer(fuente, rango, alElemento, alTerminar) {
-    var peticion = fuente.openCursor(rango);
-    peticion.onsuccess = function () {
-      var cursor = peticion.result;
-      if (cursor) {
-        alElemento(cursor);
-        cursor.continue();
-      } else if (alTerminar) {
-        alTerminar();
+      if (!db.objectStoreNames.contains(STORE_BITACORA)) {
+        db.createObjectStore(STORE_BITACORA, { keyPath: 'id', autoIncrement: true });
       }
     };
-  }
 
-  function ahoraISO() {
-    return new Date().toISOString();
-  }
-
-  function copiar(objeto) {
-    return Object.assign({}, objeto);
-  }
-
-  function errorInmutable(folioLocal) {
-    var err = new Error('RN-07: la visita ' + folioLocal +
-      ' ya está sincronizada y no puede editarse ni eliminarse. Usa "Purgar Historial Sincronizado".');
-    err.name = 'RegistroInmutableError';
-    return err;
-  }
-
-  function errorNoEncontrada(folioLocal) {
-    var err = new Error('No existe la visita ' + folioLocal + ' en la bandeja.');
-    err.name = 'NoEncontradoError';
-    return err;
-  }
-
-  // Agrega un evento a la bitácora dentro de una transacción ya abierta
-  function anotar(tx, folioLocal, evento, detalle) {
-    tx.objectStore(STORES.BITACORA).add({
-      folioLocal: folioLocal || null,
-      evento: evento,
-      detalle: detalle || null,
-      fecha: ahoraISO()
-    });
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* Catálogos (establecimientos y productos)                            */
-  /* ------------------------------------------------------------------ */
-
-  function validarTipo(tipo) {
-    if (!ID_CATALOGO[tipo]) {
-      throw new Error('Tipo de catálogo no válido: ' + tipo +
-        '. Usa "establecimientos" o "productos".');
-    }
-  }
-
-  // Reemplaza por completo el catálogo de un tipo (en una sola transacción)
-  function guardarCatalogo(tipo, elementos) {
-    return new Promise(function (resolve) {
-      validarTipo(tipo);
-      resolve();
-    }).then(function () {
-      var campoId = ID_CATALOGO[tipo];
-      var guardadoEn = ahoraISO();
-
-      return transaccion([STORES.CATALOGOS], 'readwrite', function (tx, fijar, abortar) {
-        var store = tx.objectStore(STORES.CATALOGOS);
-        var indice = store.index('por_tipo');
-
-        recorrer(indice, global.IDBKeyRange.only(tipo), function (cursor) {
-          cursor.delete();
-        }, function () {
-          for (var i = 0; i < elementos.length; i++) {
-            var id = elementos[i][campoId];
-            if (id === undefined || id === null) {
-              abortar(new Error('Elemento de ' + tipo + ' sin ' + campoId + ' (posición ' + i + ').'));
-              return;
-            }
-            store.put({ tipo: tipo, id: id, guardadoEn: guardadoEn, datos: elementos[i] });
-          }
-          fijar(elementos.length);
-        });
-      });
-    });
-  }
-
-  function obtenerCatalogo(tipo) {
-    return new Promise(function (resolve) {
-      validarTipo(tipo);
-      resolve();
-    }).then(function () {
-      return transaccion([STORES.CATALOGOS], 'readonly', function (tx, fijar) {
-        var peticion = tx.objectStore(STORES.CATALOGOS).index('por_tipo').getAll(tipo);
-        peticion.onsuccess = function () {
-          fijar(peticion.result.map(function (registro) {
-            return registro.datos;
-          }));
-        };
-      });
-    });
-  }
-
-  function obtenerElementoCatalogo(tipo, id) {
-    return new Promise(function (resolve) {
-      validarTipo(tipo);
-      resolve();
-    }).then(function () {
-      return transaccion([STORES.CATALOGOS], 'readonly', function (tx, fijar) {
-        var peticion = tx.objectStore(STORES.CATALOGOS).get([tipo, id]);
-        peticion.onsuccess = function () {
-          fijar(peticion.result ? peticion.result.datos : null);
-        };
-      });
-    });
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* Outbox de visitas                                                   */
-  /* ------------------------------------------------------------------ */
-
-  function generarFolio() {
-    return 'V-' + Date.now().toString(36).toUpperCase() + '-' +
-      Math.random().toString(36).slice(2, 7).toUpperCase();
-  }
-
-  function prepararVisita(visita, estado) {
-    var registro = copiar(visita);
-    registro.folioLocal = registro.folioLocal || generarFolio();
-    registro.fechaCreacion = registro.fechaCreacion || ahoraISO();
-    registro.estado = estado;
-    registro.intentos = 0;
-    registro.ultimoError = null;
-    registro.fechaSincronizacion = estado === ESTADOS.SINCRONIZADO ? ahoraISO() : null;
-    return registro;
-  }
-
-  function insertarVisita(visita, estado, evento) {
-    return new Promise(function (resolve) {
-      if (!visita || visita.idTienda === undefined || visita.idTienda === null) {
-        throw new Error('La visita necesita al menos idTienda.');
-      }
-      resolve(prepararVisita(visita, estado));
-    }).then(function (registro) {
-      return transaccion([STORES.OUTBOX, STORES.BITACORA], 'readwrite', function (tx, fijar) {
-        // add() (no put) para que un folio repetido falle en vez de sobrescribir
-        tx.objectStore(STORES.OUTBOX).add(registro);
-        anotar(tx, registro.folioLocal, evento, { idTienda: registro.idTienda });
-        fijar(registro);
-      });
-    });
-  }
-
-  // Sin red: la visita entra a la cola como 'pendiente'
-  function encolarVisita(visita) {
-    return insertarVisita(visita, ESTADOS.PENDIENTE, 'encolada');
-  }
-
-  // Con red y POST exitoso: se guarda directamente como 'sincronizado'
-  function registrarVisitaSincronizada(visita) {
-    return insertarVisita(visita, ESTADOS.SINCRONIZADO, 'sincronizada_en_linea');
-  }
-
-  function obtenerVisita(folioLocal) {
-    return transaccion([STORES.OUTBOX], 'readonly', function (tx, fijar) {
-      var peticion = tx.objectStore(STORES.OUTBOX).get(folioLocal);
-      peticion.onsuccess = function () {
-        fijar(peticion.result || null);
-      };
-    });
-  }
-
-  function ordenarPorFecha(visitas) {
-    return visitas.sort(function (a, b) {
-      return a.fechaCreacion < b.fechaCreacion ? -1 : a.fechaCreacion > b.fechaCreacion ? 1 : 0;
-    });
-  }
-
-  // Todas las visitas, o solo las de un estado
-  function obtenerVisitas(estado) {
-    return transaccion([STORES.OUTBOX], 'readonly', function (tx, fijar) {
-      var store = tx.objectStore(STORES.OUTBOX);
-      var peticion = estado ? store.index('por_estado').getAll(estado) : store.getAll();
-      peticion.onsuccess = function () {
-        fijar(ordenarPorFecha(peticion.result));
-      };
-    });
-  }
-
-  // Lo que falta por enviar: 'pendiente' + 'error' (reintentos), de la más antigua a la más nueva
-  function obtenerPendientes() {
-    return Promise.all([
-      obtenerVisitas(ESTADOS.PENDIENTE),
-      obtenerVisitas(ESTADOS.ERROR)
-    ]).then(function (listas) {
-      return ordenarPorFecha(listas[0].concat(listas[1]));
-    });
-  }
-
-  // Edita una visita no sincronizada (RN-07). Si estaba en 'error', vuelve a 'pendiente'.
-  function actualizarVisita(folioLocal, cambios) {
-    return transaccion([STORES.OUTBOX, STORES.BITACORA], 'readwrite', function (tx, fijar, abortar) {
-      var store = tx.objectStore(STORES.OUTBOX);
-      var peticion = store.get(folioLocal);
-
-      peticion.onsuccess = function () {
-        var actual = peticion.result;
-        if (!actual) {
-          abortar(errorNoEncontrada(folioLocal));
-          return;
-        }
-        if (actual.estado === ESTADOS.SINCRONIZADO) {
-          abortar(errorInmutable(folioLocal));
-          return;
-        }
-
-        var nueva = Object.assign(copiar(actual), cambios || {});
-        // Campos que controla el motor y no se pueden cambiar desde fuera
-        nueva.folioLocal = actual.folioLocal;
-        nueva.fechaCreacion = actual.fechaCreacion;
-        nueva.estado = ESTADOS.PENDIENTE;
-        nueva.intentos = actual.intentos;
-        nueva.fechaSincronizacion = null;
-
-        store.put(nueva);
-        anotar(tx, folioLocal, 'editada', { campos: Object.keys(cambios || {}) });
-        fijar(nueva);
-      };
-    });
-  }
-
-  // Elimina una visita no sincronizada (RN-07)
-  function eliminarVisita(folioLocal) {
-    return transaccion([STORES.OUTBOX, STORES.BITACORA], 'readwrite', function (tx, fijar, abortar) {
-      var store = tx.objectStore(STORES.OUTBOX);
-      var peticion = store.get(folioLocal);
-
-      peticion.onsuccess = function () {
-        var actual = peticion.result;
-        if (!actual) {
-          abortar(errorNoEncontrada(folioLocal));
-          return;
-        }
-        if (actual.estado === ESTADOS.SINCRONIZADO) {
-          abortar(errorInmutable(folioLocal));
-          return;
-        }
-        store.delete(folioLocal);
-        anotar(tx, folioLocal, 'eliminada', null);
-        fijar(true);
-      };
-    });
-  }
-
-  /*
-   * Marca una visita como 'sincronizado' tras un POST exitoso.
-   * Es idempotente: si ya estaba sincronizada no cambia nada y regresa cambio:false.
-   * Así, si el evento sync y el respaldo 'online' intentan marcar la misma visita,
-   * solo el primero la registra.
-   */
-  function marcarSincronizada(folioLocal, respuestaServidor) {
-    return transaccion([STORES.OUTBOX, STORES.BITACORA], 'readwrite', function (tx, fijar, abortar) {
-      var store = tx.objectStore(STORES.OUTBOX);
-      var peticion = store.get(folioLocal);
-
-      peticion.onsuccess = function () {
-        var actual = peticion.result;
-        if (!actual) {
-          abortar(errorNoEncontrada(folioLocal));
-          return;
-        }
-        if (actual.estado === ESTADOS.SINCRONIZADO) {
-          fijar({ visita: actual, cambio: false });
-          return;
-        }
-
-        var nueva = copiar(actual);
-        nueva.estado = ESTADOS.SINCRONIZADO;
-        nueva.fechaSincronizacion = ahoraISO();
-        nueva.ultimoError = null;
-        if (respuestaServidor !== undefined) {
-          nueva.respuestaServidor = respuestaServidor;
-        }
-
-        store.put(nueva);
-        anotar(tx, folioLocal, 'sincronizada', { intentos: nueva.intentos });
-        fijar({ visita: nueva, cambio: true });
-      };
-    });
-  }
-
-  // Marca un intento de envío fallido. No toca visitas ya sincronizadas.
-  function marcarError(folioLocal, mensaje) {
-    return transaccion([STORES.OUTBOX, STORES.BITACORA], 'readwrite', function (tx, fijar, abortar) {
-      var store = tx.objectStore(STORES.OUTBOX);
-      var peticion = store.get(folioLocal);
-
-      peticion.onsuccess = function () {
-        var actual = peticion.result;
-        if (!actual) {
-          abortar(errorNoEncontrada(folioLocal));
-          return;
-        }
-        if (actual.estado === ESTADOS.SINCRONIZADO) {
-          fijar({ visita: actual, cambio: false });
-          return;
-        }
-
-        var nueva = copiar(actual);
-        nueva.estado = ESTADOS.ERROR;
-        nueva.intentos = (actual.intentos || 0) + 1;
-        nueva.ultimoError = String(mensaje || 'Error desconocido');
-
-        store.put(nueva);
-        anotar(tx, folioLocal, 'error_envio', { intentos: nueva.intentos, mensaje: nueva.ultimoError });
-        fijar({ visita: nueva, cambio: true });
-      };
-    });
-  }
-
-  // "Purgar Historial Sincronizado": única forma de quitar visitas sincronizadas (RN-07)
-  function purgarSincronizados() {
-    return transaccion([STORES.OUTBOX, STORES.BITACORA], 'readwrite', function (tx, fijar) {
-      var indice = tx.objectStore(STORES.OUTBOX).index('por_estado');
-      var total = 0;
-
-      recorrer(indice, global.IDBKeyRange.only(ESTADOS.SINCRONIZADO), function (cursor) {
-        cursor.delete();
-        total++;
-      }, function () {
-        anotar(tx, null, 'purga_sincronizados', { eliminadas: total });
-        fijar(total);
-      });
-    });
-  }
-
-  // Resumen para la interfaz / panel de supervisión
-  function contarPorEstado() {
-    return transaccion([STORES.OUTBOX], 'readonly', function (tx, fijar) {
-      var indice = tx.objectStore(STORES.OUTBOX).index('por_estado');
-      var conteo = { pendiente: 0, sincronizado: 0, error: 0 };
-      var claves = [ESTADOS.PENDIENTE, ESTADOS.SINCRONIZADO, ESTADOS.ERROR];
-      var restantes = claves.length;
-
-      claves.forEach(function (estado) {
-        var peticion = indice.count(estado);
-        peticion.onsuccess = function () {
-          conteo[estado] = peticion.result;
-          restantes--;
-          if (restantes === 0) {
-            fijar(conteo);
-          }
-        };
-      });
-    });
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* Bitácora local                                                      */
-  /* ------------------------------------------------------------------ */
-
-  function registrarEvento(folioLocal, evento, detalle) {
-    return transaccion([STORES.BITACORA], 'readwrite', function (tx, fijar) {
-      anotar(tx, folioLocal, evento, detalle);
-      fijar(true);
-    });
-  }
-
-  // Bitácora completa o solo la de un folio, en orden cronológico
-  function obtenerBitacora(folioLocal) {
-    return transaccion([STORES.BITACORA], 'readonly', function (tx, fijar) {
-      var store = tx.objectStore(STORES.BITACORA);
-      var peticion = folioLocal ? store.index('por_folio').getAll(folioLocal) : store.getAll();
-      peticion.onsuccess = function () {
-        fijar(peticion.result);
-      };
-    });
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* API pública                                                         */
-  /* ------------------------------------------------------------------ */
-
-  global.DBHelper = Object.freeze({
-    NOMBRE: DB_NOMBRE,
-    VERSION: DB_VERSION,
-    STORES: STORES,
-    ESTADOS: ESTADOS,
-
-    abrir: abrir,
-
-    // Catálogos
-    guardarCatalogo: guardarCatalogo,
-    obtenerCatalogo: obtenerCatalogo,
-    obtenerElementoCatalogo: obtenerElementoCatalogo,
-
-    // Outbox
-    generarFolio: generarFolio,
-    encolarVisita: encolarVisita,
-    registrarVisitaSincronizada: registrarVisitaSincronizada,
-    obtenerVisita: obtenerVisita,
-    obtenerVisitas: obtenerVisitas,
-    obtenerPendientes: obtenerPendientes,
-    actualizarVisita: actualizarVisita,
-    eliminarVisita: eliminarVisita,
-    marcarSincronizada: marcarSincronizada,
-    marcarError: marcarError,
-    purgarSincronizados: purgarSincronizados,
-    contarPorEstado: contarPorEstado,
-
-    // Bitácora
-    registrarEvento: registrarEvento,
-    obtenerBitacora: obtenerBitacora
+    request.onsuccess = (event) => resolve(event.target.result);
+    request.onerror = (event) => reject(event.target.error);
   });
-})(typeof self !== 'undefined' ? self : this);
+}
+
+// Se usa dentro de una transacción que ya incluye STORE_BITACORA
+function anotarEnBitacora(tx, folioLocal, evento, detalle) {
+  tx.objectStore(STORE_BITACORA).add({
+    folioLocal: folioLocal || null,
+    evento: evento,
+    detalle: detalle || null,
+    fecha: new Date().toISOString()
+  });
+}
+
+// Catálogos
+
+function guardarCatalogo(tipo, elementos) {
+  if (!ID_CATALOGO[tipo]) {
+    return Promise.reject(new Error(`Tipo de catálogo no válido: ${tipo}`));
+  }
+
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_CATALOGOS], 'readwrite');
+      const store = tx.objectStore(STORE_CATALOGOS);
+      const campoId = ID_CATALOGO[tipo];
+
+      // Se borra el catálogo anterior de ese tipo y después se guarda el nuevo
+      const reqCursor = store.index('por_tipo').openCursor(IDBKeyRange.only(tipo));
+
+      reqCursor.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
+          return;
+        }
+
+        for (let i = 0; i < elementos.length; i++) {
+          const id = elementos[i][campoId];
+          if (id === undefined || id === null) {
+            reject(new Error(`Elemento de ${tipo} sin ${campoId} (posición ${i})`));
+            // abort() revierte el borrado y se conserva el catálogo anterior
+            tx.abort();
+            return;
+          }
+          store.put({ tipo: tipo, id: id, datos: elementos[i] });
+        }
+      };
+
+      tx.oncomplete = () => resolve(elementos.length);
+      tx.onerror = (event) => reject(event.target.error);
+    });
+  });
+}
+
+function obtenerCatalogo(tipo) {
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_CATALOGOS], 'readonly');
+      const store = tx.objectStore(STORE_CATALOGOS);
+      const req = store.index('por_tipo').getAll(tipo);
+
+      req.onsuccess = (event) => resolve(event.target.result.map((registro) => registro.datos));
+      req.onerror = (event) => reject(event.target.error);
+    });
+  });
+}
+
+// Outbox de visitas
+
+function generarFolio() {
+  const tiempo = Date.now().toString(36).toUpperCase();
+  const aleatorio = Math.random().toString(36).slice(2, 7).toUpperCase();
+  return `V-${tiempo}-${aleatorio}`;
+}
+
+function guardarRegistro(datos, estado) {
+  const registro = Object.assign({}, datos);
+  registro.folioLocal = registro.folioLocal || generarFolio();
+  registro.fechaCreacion = registro.fechaCreacion || new Date().toISOString();
+  registro.estatusSync = estado;
+  registro.fechaSincronizacion = estado === ESTADOS.SINCRONIZADO ? new Date().toISOString() : null;
+
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_OUTBOX, STORE_BITACORA], 'readwrite');
+      const store = tx.objectStore(STORE_OUTBOX);
+
+      // add() y no put(): un folio repetido falla en lugar de sobrescribir la visita
+      store.add(registro);
+      anotarEnBitacora(tx, registro.folioLocal, estado, null);
+
+      tx.oncomplete = () => resolve(registro);
+      tx.onerror = (event) => reject(event.target.error);
+    });
+  });
+}
+
+// Sin red: la visita entra a la cola como 'pendiente'
+function encolarVisita(visita) {
+  return guardarRegistro(visita, ESTADOS.PENDIENTE);
+}
+
+// Con red y POST exitoso: la visita se guarda directamente como 'sincronizado'
+function registrarVisitaSincronizada(visita) {
+  return guardarRegistro(visita, ESTADOS.SINCRONIZADO);
+}
+
+// Sin estado regresa todas las visitas
+function obtenerTodosLosRegistros(estado) {
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_OUTBOX], 'readonly');
+      const store = tx.objectStore(STORE_OUTBOX);
+      const req = estado ? store.index('por_estatusSync').getAll(estado) : store.getAll();
+
+      req.onsuccess = (event) => resolve(event.target.result);
+      req.onerror = (event) => reject(event.target.error);
+    });
+  });
+}
+
+// Incluye las visitas en 'error' para reintentarlas
+function obtenerPendientes() {
+  return Promise.all([
+    obtenerTodosLosRegistros(ESTADOS.PENDIENTE),
+    obtenerTodosLosRegistros(ESTADOS.ERROR)
+  ]).then((listas) => listas[0].concat(listas[1]));
+}
+
+function actualizarEstadoRegistro(folioLocal, nuevoEstado, mensajeError) {
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_OUTBOX, STORE_BITACORA], 'readwrite');
+      const store = tx.objectStore(STORE_OUTBOX);
+
+      const reqGet = store.get(folioLocal);
+
+      reqGet.onsuccess = (event) => {
+        const registro = event.target.result;
+        if (!registro) {
+          reject(new Error(`No se encontró la visita con folio: ${folioLocal}`));
+          return;
+        }
+
+        // RN-07: una visita sincronizada ya no cambia; así el sync y el respaldo
+        // 'online' no la registran dos veces
+        if (registro.estatusSync === ESTADOS.SINCRONIZADO) {
+          return;
+        }
+
+        registro.estatusSync = nuevoEstado;
+        if (nuevoEstado === ESTADOS.SINCRONIZADO) {
+          registro.fechaSincronizacion = new Date().toISOString();
+        }
+
+        store.put(registro);
+        anotarEnBitacora(tx, folioLocal, nuevoEstado, mensajeError ? { mensaje: String(mensajeError) } : null);
+      };
+
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = (event) => reject(event.target.error);
+    });
+  });
+}
+
+function marcarSincronizada(folioLocal) {
+  return actualizarEstadoRegistro(folioLocal, ESTADOS.SINCRONIZADO);
+}
+
+function marcarError(folioLocal, mensaje) {
+  return actualizarEstadoRegistro(folioLocal, ESTADOS.ERROR, mensaje);
+}
+
+// RN-07: única forma de quitar de la bandeja las visitas sincronizadas
+function purgarSincronizados() {
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_OUTBOX, STORE_BITACORA], 'readwrite');
+      const store = tx.objectStore(STORE_OUTBOX);
+      let eliminadas = 0;
+
+      const reqCursor = store.index('por_estatusSync').openCursor(IDBKeyRange.only(ESTADOS.SINCRONIZADO));
+
+      reqCursor.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (cursor) {
+          cursor.delete();
+          eliminadas++;
+          cursor.continue();
+          return;
+        }
+        anotarEnBitacora(tx, null, 'purga_sincronizados', { eliminadas: eliminadas });
+      };
+
+      tx.oncomplete = () => resolve(eliminadas);
+      tx.onerror = (event) => reject(event.target.error);
+    });
+  });
+}
+
+// app.js y sw.js usan el motor a través de DBHelper
+const DBHelper = {
+  guardarCatalogo: guardarCatalogo,
+  obtenerCatalogo: obtenerCatalogo,
+
+  generarFolio: generarFolio,
+  encolarVisita: encolarVisita,
+  registrarVisitaSincronizada: registrarVisitaSincronizada,
+  obtenerVisitas: obtenerTodosLosRegistros,
+  obtenerPendientes: obtenerPendientes,
+  marcarSincronizada: marcarSincronizada,
+  marcarError: marcarError,
+  purgarSincronizados: purgarSincronizados
+};

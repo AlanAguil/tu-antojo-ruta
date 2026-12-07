@@ -469,8 +469,8 @@ function renderizarBandeja() {
       visitas.forEach((visita) => {
         const li = document.createElement('li');
         const hora = new Date(visita.fechaCreacion).toLocaleTimeString();
-        li.textContent = `${visita.folioLocal} - Tienda ${visita.idTienda} - ${visita.estado} - ${hora}`;
-        li.className = `estado-${visita.estado}`;
+        li.textContent = `${visita.folioLocal} - Tienda ${visita.idTienda} - ${visita.estatusSync} - ${hora}`;
+        li.className = `estado-${visita.estatusSync}`;
         listaOutbox.appendChild(li);
       });
     })
