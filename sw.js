@@ -3,10 +3,10 @@ importScripts('./db-helper.js');
 const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
 const ENDPOINT_VISITAS = `${URL_API}/visitas`;
 
-const CACHE_SHELL = 'app-shell-v5';
-const CACHE_CATALOGOS = 'catalogos-v5';
-const CACHE_IMAGENES = 'imagenes-v5';
-const CACHE_HISTORIAL = 'historial-v5';
+const CACHE_SHELL = 'app-shell-v7';
+const CACHE_CATALOGOS = 'catalogos-v7';
+const CACHE_IMAGENES = 'imagenes-v7';
+const CACHE_HISTORIAL = 'historial-v7';
 const LIMITE_IMAGENES = 30; 
 const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; 
 const TTL_PRODUCTOS = 12 * 60 * 60; 
@@ -77,8 +77,8 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Historial Network First
-    if (url.pathname.includes('/api/historial')) {
+    // Historial de visitas Network First (solo GET; los POST pasan directo a la red)
+    if (url.pathname.includes('/api/visitas')) {
         event.respondWith(networkFirstEvolucionado(event.request, CACHE_HISTORIAL, TTL_HISTORIAL));
         return;
     }
@@ -209,7 +209,10 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
                             error: true,
                             mensaje: "La conexión falló y los datos locales han expirado o no existen."
                         }),
-                        { headers: { 'Content-Type': 'application/json' } }
+                        {
+                            status: 503,
+                            headers: { 'Content-Type': 'application/json' }
+                        }
                     );
                 });
         });
