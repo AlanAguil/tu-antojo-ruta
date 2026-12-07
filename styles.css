@@ -35,6 +35,50 @@ main {
   padding: 12px;
 }
 
+#vista-sincronizacion {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 12px;
+  margin: 12px 0;
+}
+
+#vista-sincronizacion h2 {
+  margin-top: 0;
+}
+
+#vista-sincronizacion .badge {
+  display: inline-block;
+  border-radius: 12px;
+  padding: 4px 10px;
+  font-size: 0.85rem;
+  color: #fff;
+}
+
+#vista-sincronizacion .badge.online {
+  background: #27ae60;
+}
+
+#vista-sincronizacion .badge.offline {
+  background: #7f8c8d;
+}
+
+#lista-outbox {
+  padding-left: 18px;
+}
+
+#lista-outbox .estado-pendiente {
+  color: #b9770e;
+}
+
+#lista-outbox .estado-sincronizado {
+  color: #1e8449;
+}
+
+#lista-outbox .estado-error {
+  color: #c0392b;
+}
+
 [hidden] {
   display: none !important;
 }
