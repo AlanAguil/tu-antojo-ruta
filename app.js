@@ -52,3 +52,368 @@ if ('serviceWorker' in navigator) {
       });
   });
 }
+
+// ===== Modulo 3 parte 2: Camara y GPS =====
+// Interfaz, pre-permiso y consumo de geo-helper.js y camera-helper.js.
+// Va dentro de una funcion autoejecutable para que sus variables no choquen con las de otros modulos en app.js.
+(function () {
+  let tiendasActivas = [];
+  let registroVisitaActual = null; // RN-01: evidencia de presencia (GPS o Plan B manual)
+  let fotoEvidenciaActual = null;  // RN-05 / RN-06: foto JPEG comprimida en base64
+
+  // Inicio de visita
+  const selectTienda = document.getElementById('select-tienda');
+  const btnAdjuntarUbicacion = document.getElementById('btn-adjuntar-ubicacion');
+  const btnConfirmarUbicacion = document.getElementById('btn-confirmar-ubicacion');
+  const mensajeGeo = document.getElementById('mensaje-geo');
+  const avisoPermisoGeo = document.getElementById('aviso-permiso-geo');
+  const resultadoGeo = document.getElementById('resultado-geo');
+  const planBGeo = document.getElementById('plan-b-geo');
+  const instruccionPermisoGeo = document.getElementById('instruccion-permiso-geo');
+  const formPlanB = document.getElementById('form-plan-b');
+  const selectJustificacion = document.getElementById('select-justificacion');
+  const inputCodigoTienda = document.getElementById('input-codigo-tienda');
+
+  // Anaquel
+  const selectEstadoExhibidor = document.getElementById('select-estado-exhibidor');
+  const avisoFotoObligatoria = document.getElementById('aviso-foto-obligatoria');
+  const inputComentarios = document.getElementById('input-comentarios');
+  const checkMantenimiento = document.getElementById('check-mantenimiento');
+  const avisoPermisoCamara = document.getElementById('aviso-permiso-camara');
+  const visorVideo = document.getElementById('video-camara');
+  const canvasCaptura = document.getElementById('canvas-captura');
+  const fotoEvidencia = document.getElementById('foto-evidencia');
+  const mensajeCamara = document.getElementById('mensaje-camara');
+
+  function mostrarMensajeGeo(mensaje) {
+    mensajeGeo.textContent = mensaje;
+  }
+
+  function mostrarMensajeCamara(mensaje) {
+    mensajeCamara.textContent = mensaje;
+  }
+
+  // Llena el selector con las tiendas activas del catálogo local (IndexedDB, Módulo 2)
+  function cargarTiendasModulo3() {
+    return DBHelper.obtenerCatalogo('establecimientos')
+      .then((tiendas) => {
+        tiendasActivas = tiendas.filter((tienda) => tienda.activo === true);
+
+        selectTienda.length = 1;
+        selectTienda.options[0].textContent = tiendasActivas.length === 0
+          ? 'Sin tiendas en el catálogo local'
+          : 'Selecciona una tienda';
+
+        tiendasActivas.forEach((tienda) => {
+          const opcion = document.createElement('option');
+          opcion.value = String(tienda.idTienda);
+          opcion.textContent = tienda.nombreTienda;
+          selectTienda.appendChild(opcion);
+        });
+      })
+      .catch((error) => {
+        console.error('[Modulo 3] No se pudo leer el catálogo de tiendas:', error);
+        mostrarMensajeGeo('No se pudo leer el catálogo de tiendas guardado en el dispositivo.');
+      });
+  }
+
+  // RN-01: el código del Plan B debe existir en el catálogo y estar activo
+  function buscarTiendaActiva(codigo) {
+    return tiendasActivas.find((tienda) => String(tienda.idTienda) === codigo) || null;
+  }
+
+  function tiendaSeleccionada() {
+    return buscarTiendaActiva(selectTienda.value);
+  }
+
+  function reiniciarUbicacion() {
+    registroVisitaActual = null;
+    avisoPermisoGeo.hidden = true;
+    resultadoGeo.hidden = true;
+    planBGeo.hidden = true;
+    instruccionPermisoGeo.hidden = true;
+  }
+
+  function habilitarPlanB() {
+    planBGeo.hidden = false;
+  }
+
+  // Pinta las coordenadas y clasifica la calidad de la señal (Tema 6.3)
+  function renderizarResultadoUbicacion(ubicacion) {
+    document.getElementById('valor-latitud').textContent = ubicacion.latitud.toFixed(6);
+    document.getElementById('valor-longitud').textContent = ubicacion.longitud.toFixed(6);
+    document.getElementById('valor-precision').textContent = '± ' + ubicacion.precisionMetros + ' m';
+    document.getElementById('valor-distancia').textContent = '-';
+    document.getElementById('valor-geocerca').textContent = 'Sin validar';
+
+    const badgePrecision = document.getElementById('badge-precision');
+    if (ubicacion.precisionMetros < 30) {
+      badgePrecision.textContent = 'Precisión GPS Alta';
+      badgePrecision.className = 'badge precision-alta';
+    } else {
+      badgePrecision.textContent = 'Ubicación Aproximada (Wi-Fi / IP)';
+      badgePrecision.className = 'badge precision-aproximada';
+    }
+
+    resultadoGeo.hidden = false;
+  }
+
+  // Lectura real de la ubicación; el Plan B se activa ante cualquier fallo
+  function procesarUbicacionVisita() {
+    const tienda = tiendaSeleccionada();
+    if (!tienda) {
+      mostrarMensajeGeo('Selecciona la tienda antes de adjuntar tu ubicación.');
+      return Promise.resolve();
+    }
+
+    avisoPermisoGeo.hidden = true;
+    mostrarMensajeGeo('Obteniendo coordenadas...');
+
+    return obtenerUbicacionActual()
+      .then((ubicacion) => {
+        renderizarResultadoUbicacion(ubicacion);
+        const geocerca = validarGeocerca(ubicacion, tienda);
+
+        if (!geocerca.precisionSuficiente) {
+          // RN-02: sin precisión <= 50 m no se puede validar la geocerca
+          mostrarMensajeGeo('Precisión insuficiente (± ' + ubicacion.precisionMetros +
+            ' m). Se requieren 50 m o menos: vuelve a intentarlo o usa el Plan B.');
+          habilitarPlanB();
+          return;
+        }
+
+        document.getElementById('valor-distancia').textContent = geocerca.distanciaMetros + ' m';
+        document.getElementById('valor-geocerca').textContent = geocerca.validacionGeocerca;
+
+        registroVisitaActual = {
+          idVisita: DBHelper.generarFolio(),
+          idTienda: tienda.idTienda,
+          coordenadas: {
+            lat: ubicacion.latitud,
+            lng: ubicacion.longitud,
+            precisionMetros: ubicacion.precisionMetros
+          },
+          validacionGeocerca: geocerca.validacionGeocerca
+        };
+
+        if (geocerca.validacionGeocerca === 'fuera_rango') {
+          mostrarMensajeGeo('Visita fuera de rango (más de 150 m de la tienda). Escribe el motivo en Comentarios.');
+        } else {
+          mostrarMensajeGeo('Ubicación registrada: en sitio.');
+        }
+      })
+      .catch((error) => {
+        console.warn('[Geo] Fallback activado:', error.message);
+        mostrarMensajeGeo(error.message);
+
+        // Solo el permiso denegado necesita la instrucción para reactivarlo
+        instruccionPermisoGeo.hidden = error.message.indexOf('denegado') === -1;
+        habilitarPlanB();
+      });
+  }
+
+  // Paso 1: el usuario pide adjuntar su ubicación; se consulta el estado del permiso
+  btnAdjuntarUbicacion.addEventListener('click', () => {
+    reiniciarUbicacion();
+
+    if (!tiendaSeleccionada()) {
+      mostrarMensajeGeo('Selecciona la tienda antes de adjuntar tu ubicación.');
+      return;
+    }
+
+    mostrarMensajeGeo('Consultando el estado del permiso...');
+
+    consultarEstadoPermisoGeo()
+      .then((estado) => {
+        if (estado === 'granted') {
+          // Ya hay permiso: lectura directa
+          return procesarUbicacionVisita();
+        }
+
+        if (estado === 'denied') {
+          // Bloqueado: no se puede reabrir el diálogo nativo
+          mostrarMensajeGeo('El permiso de ubicación está bloqueado en este navegador.');
+          instruccionPermisoGeo.hidden = false;
+          habilitarPlanB();
+          return;
+        }
+
+        // 'prompt': primero se explica el motivo y se espera un clic directo
+        mostrarMensajeGeo('Revisa el aviso antes de compartir tu ubicación.');
+        avisoPermisoGeo.hidden = false;
+      });
+  });
+
+  // Paso 2: clic directo del usuario sobre la tarjeta de pre-permiso
+  btnConfirmarUbicacion.addEventListener('click', () => {
+    procesarUbicacionVisita();
+  });
+
+  // Si cambia la tienda, la ubicación registrada ya no corresponde
+  selectTienda.addEventListener('change', () => {
+    reiniciarUbicacion();
+    mostrarMensajeGeo('Sin ubicación adjunta.');
+  });
+
+  // Plan B (RN-01): justificación seleccionada y código de tienda válido
+  formPlanB.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    const justificacion = selectJustificacion.value;
+    const tienda = buscarTiendaActiva(inputCodigoTienda.value.trim());
+
+    if (!justificacion) {
+      mostrarMensajeGeo('Selecciona la justificación del registro manual.');
+      return;
+    }
+
+    if (!tienda) {
+      mostrarMensajeGeo('El código de tienda no existe o la tienda no está activa.');
+      return;
+    }
+
+    registroVisitaActual = {
+      idVisita: DBHelper.generarFolio(),
+      idTienda: tienda.idTienda,
+      coordenadas: null,
+      validacionGeocerca: 'manual',
+      justificacionManual: justificacion
+    };
+
+    selectTienda.value = String(tienda.idTienda);
+    mostrarMensajeGeo('Visita registrada en modo manual (Plan B): ' + tienda.nombreTienda + '.');
+  });
+
+  // RN-05: 'vacio' e 'invadido' exigen fotografía
+  function requiereFotoObligatoria(estadoExhibidor) {
+    return estadoExhibidor === 'vacio' || estadoExhibidor === 'invadido';
+  }
+
+  selectEstadoExhibidor.addEventListener('change', () => {
+    avisoFotoObligatoria.hidden = !requiereFotoObligatoria(selectEstadoExhibidor.value);
+  });
+
+  // Cámara, paso 1: solo se muestra el aviso explicativo
+  document.getElementById('btn-preparar-camara').addEventListener('click', () => {
+    avisoPermisoCamara.hidden = false;
+  });
+
+  // Cámara, paso 2: el usuario confirma y se enciende el sensor
+  document.getElementById('btn-confirmar-permiso-camara').addEventListener('click', () => {
+    avisoPermisoCamara.hidden = true;
+
+    iniciarCamara(modoCamaraActual, visorVideo)
+      .then(() => {
+        visorVideo.hidden = false;
+        mostrarMensajeCamara(`Cámara activa (${modoCamaraActual === 'environment' ? 'Trasera' : 'Frontal'})`);
+      })
+      .catch((error) => {
+        visorVideo.hidden = true;
+        mostrarMensajeCamara(error.message);
+      });
+  });
+
+  // Alternar solo con la cámara encendida, para no saltarse el pre-permiso
+  document.getElementById('btn-alternar-camara').addEventListener('click', () => {
+    if (!streamActual) {
+      mostrarMensajeCamara('Primero enciende la cámara.');
+      return;
+    }
+
+    alternarCamara(visorVideo)
+      .then(() => {
+        mostrarMensajeCamara(`Cámara activa (${modoCamaraActual === 'environment' ? 'Trasera' : 'Frontal'})`);
+      })
+      .catch((error) => {
+        visorVideo.hidden = true;
+        mostrarMensajeCamara(error.message);
+      });
+  });
+
+  // Apaga la cámara y libera el sensor (track.stop())
+  document.getElementById('btn-apagar-camara').addEventListener('click', () => {
+    apagarCamara(visorVideo);
+    visorVideo.hidden = true;
+    mostrarMensajeCamara('Cámara apagada.');
+  });
+
+  // RN-06: la foto sale del canvas oculto ya comprimida
+  document.getElementById('btn-capturar-foto').addEventListener('click', () => {
+    capturarFotoComprimida(visorVideo, canvasCaptura)
+      .then((fotoBase64) => {
+        fotoEvidenciaActual = fotoBase64;
+        fotoEvidencia.src = fotoBase64;
+        fotoEvidencia.hidden = false;
+        mostrarMensajeCamara('Foto capturada.');
+      })
+      .catch((error) => {
+        mostrarMensajeCamara(error.message);
+      });
+  });
+
+  // Entrega los datos del Módulo 3 al cierre de la visita, solo si cumplen RN-01, RN-02 y RN-05
+  function obtenerDatosVisitaModulo3() {
+    return new Promise((resolve, reject) => {
+      const estadoExhibidor = selectEstadoExhibidor.value;
+      const comentarios = inputComentarios.value.trim();
+
+      if (!registroVisitaActual) {
+        reject(new Error('RN-01: Falta registrar la ubicación o el Plan B manual.'));
+        return;
+      }
+
+      if (!estadoExhibidor) {
+        reject(new Error('Selecciona el estado del exhibidor.'));
+        return;
+      }
+
+      if (registroVisitaActual.validacionGeocerca === 'fuera_rango' && !comentarios) {
+        reject(new Error('RN-02: La visita está fuera de rango, escribe el motivo en comentarios.'));
+        return;
+      }
+
+      if (requiereFotoObligatoria(estadoExhibidor) && !fotoEvidenciaActual) {
+        reject(new Error('RN-05: El exhibidor está vacío o invadido, captura la fotografía.'));
+        return;
+      }
+
+      resolve({
+        registroVisita: Object.assign({}, registroVisitaActual),
+        observacionAnaquel: {
+          estadoExhibidor: estadoExhibidor,
+          comentarios: comentarios,
+          evidenciaFotoBase64: fotoEvidenciaActual,
+          requiereMantenimiento: checkMantenimiento.checked
+        }
+      });
+    });
+  }
+
+  // Deja las dos pantallas listas para la siguiente visita
+  function reiniciarModulo3() {
+    reiniciarUbicacion();
+    apagarCamara(visorVideo);
+    visorVideo.hidden = true;
+    avisoPermisoCamara.hidden = true;
+    fotoEvidenciaActual = null;
+    fotoEvidencia.removeAttribute('src');
+    fotoEvidencia.hidden = true;
+    selectTienda.value = '';
+    selectJustificacion.value = '';
+    inputCodigoTienda.value = '';
+    selectEstadoExhibidor.value = '';
+    avisoFotoObligatoria.hidden = true;
+    inputComentarios.value = '';
+    checkMantenimiento.checked = false;
+    mostrarMensajeGeo('Sin ubicación adjunta.');
+    mostrarMensajeCamara('Cámara apagada.');
+  }
+
+  // Funciones que usan los demás módulos (cierre de visita y carga de catálogos)
+  window.cargarTiendasModulo3 = cargarTiendasModulo3;
+  window.obtenerDatosVisitaModulo3 = obtenerDatosVisitaModulo3;
+  window.reiniciarModulo3 = reiniciarModulo3;
+
+  cargarTiendasModulo3();
+})();
+// ===== Fin Modulo 3 parte 2 =====
