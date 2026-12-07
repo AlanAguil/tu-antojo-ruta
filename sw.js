@@ -1,15 +1,13 @@
-// Definición de contenedores versionados y límites
 const CACHE_SHELL = 'app-shell-v1';
 const CACHE_CATALOGOS = 'catalogos-v1';
 const CACHE_IMAGENES = 'imagenes-v1';
 const CACHE_HISTORIAL = 'historial-v1';
-const LIMITE_ELEMENTOS = 30; // Límite máximo de elementos en cachés dinámicas (FIFO)
-const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; // 24 horas en segundos
-const TTL_PRODUCTOS = 12 * 60 * 60; // 12 horas en segundos
-const TTL_IMAGENES = 12 * 60 * 60; // 12 horas en segundos
-const TTL_HISTORIAL = 24 * 60 * 60; // 24 horas en segundos
+const LIMITE_IMAGENES = 30; 
+const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; 
+const TTL_PRODUCTOS = 12 * 60 * 60; 
+const TTL_IMAGENES = 12 * 60 * 60; 
+const TTL_HISTORIAL = 24 * 60 * 60; 
 
-// App Shell: vistas, estilos, iconos y módulos JS
 const PRECACHE_URLS = [
     './index.html',
     './styles.css',
@@ -22,7 +20,6 @@ const PRECACHE_URLS = [
     './icons/icon-512.png'
 ];
 
-// Precache del App Shell en la instalación
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_SHELL)
@@ -57,7 +54,6 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(event.request.url);
 
-    // Catálogos: Cache First con TTL
     if (url.pathname.includes('/api/establecimientos')) {
         event.respondWith(cacheFirstEvolucionado(event.request, CACHE_CATALOGOS, TTL_ESTABLECIMIENTOS));
         return;
@@ -68,19 +64,19 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Imágenes: Cache First con TTL y FIFO
+
     if (event.request.destination === 'image' && url.pathname.includes('/imagenes/')) {
         event.respondWith(cacheFirstEvolucionado(event.request, CACHE_IMAGENES, TTL_IMAGENES));
         return;
     }
 
-    // Historial: Network First
+    // Historial Network First
     if (url.pathname.includes('/api/historial')) {
         event.respondWith(networkFirstEvolucionado(event.request, CACHE_HISTORIAL, TTL_HISTORIAL));
         return;
     }
 
-    // App Shell: Cache First
+    // App Shell Cache First
     if (url.origin === location.origin) {
         event.respondWith(cacheFirst(event.request));
     }
@@ -106,13 +102,10 @@ function limpiarCacheLimitado(nombreCache, maxElementos) {
 }
 
 function crearRespuestaConTimestamp(respuestaOriginal) {
-    // 1. Copiar las cabeceras originales de la respuesta
     const nuevasCabeceras = new Headers(respuestaOriginal.headers);
 
-    // 2. Inyectar nuestra cabecera personalizada con la fecha/hora actual
     nuevasCabeceras.append('x-sw-timestamp', Date.now().toString());
 
-    // 3. Leer el cuerpo de la respuesta como Blob y reconstruir el objeto Response
     return respuestaOriginal.blob()
         .then((cuerpoBlob) => {
             return new Response(cuerpoBlob, {
@@ -126,9 +119,8 @@ function crearRespuestaConTimestamp(respuestaOriginal) {
 function esRespuestaFresca(respuesta, maxSegundos) {
     if (!respuesta) return false;
 
-    // Extraer nuestra cabecera personalizada
     const timestampGuardado = respuesta.headers.get('x-sw-timestamp');
-    if (!timestampGuardado) return false; // Si no tiene el timestamp inyectado, se considera obsoleta
+    if (!timestampGuardado) return false; 
 
     const fechaGuardada = parseInt(timestampGuardado, 10);
     const fechaActual = Date.now();
@@ -142,35 +134,31 @@ function esRespuestaFresca(respuesta, maxSegundos) {
 function cacheFirstEvolucionado(request, nombreCache, ttlSegundos) {
     return caches.match(request)
         .then((respuestaCache) => {
-            // 1. Evaluar si existe en caché y si aún está fresca según el TTL inyectado
             if (respuestaCache && esRespuestaFresca(respuestaCache, ttlSegundos)) {
                 return respuestaCache;
             }
 
             console.log('[SW] Recurso no disponible o expirado. Solicitando a la red:', request.url);
 
-            // 2. Si falló la caché o expiró, salir a la red
             return fetch(request)
                 .then((respuestaRed) => {
-                    // Solo se guardan respuestas correctas (evita guardar 404 o 500)
                     if (respuestaRed.status !== 200) {
                         return respuestaRed;
                     }
 
-                    // Inyectar timestamp antes de almacenar en la Cache API
                     return crearRespuestaConTimestamp(respuestaRed)
                         .then((respuestaConTimestamp) => {
                             return caches.open(nombreCache)
                                 .then((cache) => {
                                     cache.put(request, respuestaConTimestamp.clone());
-                                    // Aplicar restricción de tamaño en la caché
-                                    limpiarCacheLimitado(nombreCache, LIMITE_ELEMENTOS);
+                                    if (nombreCache === CACHE_IMAGENES) {
+                                        limpiarCacheLimitado(nombreCache, LIMITE_IMAGENES);
+                                    }
                                     return respuestaConTimestamp;
                                 });
                         });
                 })
                 .catch(() => {
-                    // Sin red: se entrega lo guardado aunque haya vencido, o error 503 en JSON
                     return respuestaCache || new Response(
                         JSON.stringify({
                             error: true,
@@ -189,14 +177,11 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
     return fetch(request)
         .then((respuestaRed) => {
             if (respuestaRed.status === 200) {
-                // Transformar la respuesta inyectando el timestamp
                 return crearRespuestaConTimestamp(respuestaRed)
                     .then((respuestaConTimestamp) => {
                         return caches.open(nombreCache)
                             .then((cache) => {
                                 cache.put(request, respuestaConTimestamp.clone());
-                                // Aplicar restricción de tamaño en la caché dinámica
-                                limpiarCacheLimitado(nombreCache, LIMITE_ELEMENTOS);
                                 return respuestaConTimestamp;
                             });
                     });
@@ -208,12 +193,10 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
 
             return caches.match(request)
                 .then((respuestaCache) => {
-                    // Validar existencia Y frescura del timestamp inyectado
                     if (respuestaCache && esRespuestaFresca(respuestaCache, ttlSegundos)) {
                         return respuestaCache;
                     }
 
-                    // Fallback si no hay red y los datos cacheados expiraron
                     return new Response(
                         JSON.stringify({
                             error: true,
