@@ -1,4 +1,6 @@
-const CACHE_SHELL = 'app-shell-v1';
+importScripts('./db-helper.js');
+
+const CACHE_SHELL = 'app-shell-v2';
 const CACHE_CATALOGOS = 'catalogos-v1';
 const CACHE_IMAGENES = 'imagenes-v1';
 const CACHE_HISTORIAL = 'historial-v1';
@@ -207,3 +209,99 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
                 });
         });
 }
+
+
+const ENDPOINT_VISITAS = 'https://jsonplaceholder.typicode.com/posts';
+const ETIQUETA_SYNC = 'sync-visitas';
+let sincronizandoPendientesSW = false;
+
+function notificarClientesActualizacion(resultado) {
+    return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientes) => {
+            clientes.forEach((cliente) => {
+                cliente.postMessage({
+                    tipo: 'OUTBOX_SINCRONIZADO',
+                    enviadas: resultado.enviadas,
+                    fallidas: resultado.fallidas,
+                    timestamp: Date.now()
+                });
+            });
+        });
+}
+
+function enviarYMarcarVisitaSW(visita) {
+    return fetch(ENDPOINT_VISITAS, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            folioLocal: visita.folioLocal,
+            idTienda: visita.idTienda,
+            fechaCreacion: visita.fechaCreacion,
+            pedido: visita.pedido || null,
+            observacionAnaquel: visita.observacionAnaquel || null,
+            registroVisita: visita.registroVisita || null
+        })
+    })
+        .then((respuesta) => {
+            if (!respuesta.ok) {
+                throw new Error(`Error HTTP ${respuesta.status} al enviar la visita ${visita.folioLocal}`);
+            }
+            return respuesta.json();
+        })
+        .then((respuestaServidor) => {
+            return DBHelper.marcarSincronizada(visita.folioLocal, respuestaServidor)
+                .then(() => true);
+        })
+        .catch((error) => {
+            console.warn('[SW-Sync] Falló el envío de', visita.folioLocal, error.message);
+
+            return DBHelper.marcarError(visita.folioLocal, error.message)
+                .then(() => false)
+                .catch(() => false);
+        });
+}
+
+function sincronizarPendientesSW() {
+    if (sincronizandoPendientesSW) {
+        console.log('[SW-Sync] Ya hay una sincronización en curso.');
+        return Promise.resolve({ enviadas: 0, fallidas: 0 });
+    }
+
+    sincronizandoPendientesSW = true;
+    console.log('[SW-Sync] Ejecutando barrido de visitas pendientes...');
+
+    return DBHelper.obtenerPendientes()
+        .then((pendientes) => {
+            if (pendientes.length === 0) {
+                console.log('[SW-Sync] Cola limpia. Nada por sincronizar.');
+                return { enviadas: 0, fallidas: 0 };
+            }
+
+            return Promise.all(pendientes.map(enviarYMarcarVisitaSW))
+                .then((resultados) => {
+                    const enviadas = resultados.filter((ok) => ok).length;
+                    return { enviadas: enviadas, fallidas: resultados.length - enviadas };
+                });
+        })
+        .finally(() => {
+            sincronizandoPendientesSW = false;
+        });
+}
+
+self.addEventListener('sync', (event) => {
+    console.log('[SW-Sync] Evento sync disparado con etiqueta:', event.tag);
+
+    if (event.tag === ETIQUETA_SYNC) {
+        event.waitUntil(
+            sincronizarPendientesSW()
+                .then((resultado) => {
+                    return notificarClientesActualizacion(resultado)
+                        .then(() => {
+                            if (resultado.fallidas > 0) {
+                                throw new Error('Quedaron visitas sin enviar');
+                            }
+                        });
+                })
+        );
+    }
+});

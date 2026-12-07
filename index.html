@@ -24,6 +24,14 @@
   <main id="contenido">
     <button id="btn-instalar" type="button" hidden>Instalar App</button>
 
+    <section id="vista-sincronizacion" class="card">
+      <h2>Sincronización</h2>
+      <p id="badge-red" class="badge">Comprobando conexión...</p>
+      <p id="mensaje-sync" role="status"></p>
+      <ul id="lista-outbox"></ul>
+      <button id="btn-purgar" type="button">Purgar Historial Sincronizado</button>
+    </section>
+
     <section id="aviso-ios" hidden>
       <p>Para instalar la app en tu iPhone:</p>
       <ol>
@@ -32,7 +40,96 @@
       </ol>
     </section>
 
-    <video id="video-camara" autoplay playsinline muted hidden></video>
+    <!-- Modulo 3 parte 2: Inicio de visita (GPS, geocerca y Plan B) -->
+    <section id="vista-inicio-visita" class="card">
+      <h2>Inicio de visita</h2>
+
+      <label for="select-tienda">Tienda</label>
+      <select id="select-tienda">
+        <option value="">Selecciona una tienda</option>
+      </select>
+
+      <button id="btn-adjuntar-ubicacion" type="button">Adjuntar mi ubicación</button>
+      <p id="mensaje-geo" role="status">Sin ubicación adjunta.</p>
+
+      <section id="aviso-permiso-geo" class="card aviso" hidden>
+        <h3>Antes de compartir tu ubicación</h3>
+        <p>Necesitamos tu ubicación para adjuntar las coordenadas a la visita y calcular la distancia a la tienda. La lectura se hace solo cuando tú la confirmas.</p>
+        <button id="btn-confirmar-ubicacion" type="button">Compartir mi ubicación</button>
+      </section>
+
+      <section id="resultado-geo" class="card" hidden>
+        <h3>Ubicación adjuntada</h3>
+        <p>Latitud: <span id="valor-latitud">-</span></p>
+        <p>Longitud: <span id="valor-longitud">-</span></p>
+        <p>Precisión: <span id="valor-precision">-</span></p>
+        <p id="badge-precision" class="badge">-</p>
+        <p>Distancia a la tienda: <span id="valor-distancia">-</span></p>
+        <p>Geocerca: <span id="valor-geocerca">-</span></p>
+      </section>
+
+      <section id="plan-b-geo" class="card aviso" hidden>
+        <h3>Plan B: registro manual</h3>
+        <p id="instruccion-permiso-geo" hidden>El permiso de ubicación está bloqueado. Para reactivarlo, abre el candado o el icono de ajustes del sitio en la barra de direcciones, permite la ubicación y vuelve a intentar.</p>
+
+        <form id="form-plan-b">
+          <label for="select-justificacion">Justificación</label>
+          <select id="select-justificacion">
+            <option value="">Selecciona una justificación</option>
+            <option value="rechazo_permiso">Rechazo de permiso</option>
+            <option value="falla_gps">Falla de GPS</option>
+          </select>
+
+          <label for="input-codigo-tienda">Código de tienda</label>
+          <input type="text" id="input-codigo-tienda" autocomplete="off">
+
+          <button type="submit">Registrar visita manual</button>
+        </form>
+      </section>
+    </section>
+
+    <!-- Modulo 3 parte 2: Anaquel (estado del exhibidor y evidencia fotografica) -->
+    <section id="vista-anaquel" class="card">
+      <h2>Anaquel</h2>
+
+      <label for="select-estado-exhibidor">Estado del exhibidor</label>
+      <select id="select-estado-exhibidor">
+        <option value="">Selecciona el estado</option>
+        <option value="optimo">Óptimo</option>
+        <option value="parcial">Parcial</option>
+        <option value="vacio">Vacío</option>
+        <option value="invadido">Invadido</option>
+      </select>
+      <p id="aviso-foto-obligatoria" class="aviso" hidden>Exhibidor vacío o invadido: la fotografía es obligatoria para cerrar la visita.</p>
+
+      <label for="input-comentarios">Comentarios</label>
+      <textarea id="input-comentarios" rows="3"></textarea>
+
+      <label class="opcion">
+        <input type="checkbox" id="check-mantenimiento"> Requiere mantenimiento
+      </label>
+
+      <button id="btn-preparar-camara" type="button">Solicitar Acceso a Cámara</button>
+
+      <section id="aviso-permiso-camara" class="card aviso" hidden>
+        <h3>Antes de encender la cámara</h3>
+        <p>Esta aplicación requiere acceso a tu cámara únicamente para capturar la evidencia del exhibidor. La vista previa ocurre en tu dispositivo y solo se guarda la foto que tú captures.</p>
+        <p>Se encenderá primero la cámara trasera. Después podrás cambiar a la frontal.</p>
+        <button id="btn-confirmar-permiso-camara" type="button">Aceptar y Encender Cámara</button>
+      </section>
+
+      <video id="video-camara" autoplay playsinline muted hidden></video>
+
+      <div class="controles">
+        <button id="btn-alternar-camara" type="button">Cambiar Cámara</button>
+        <button id="btn-apagar-camara" type="button">Apagar Cámara</button>
+        <button id="btn-capturar-foto" type="button">Capturar Foto</button>
+      </div>
+
+      <p id="mensaje-camara" role="status">Cámara apagada.</p>
+      <img id="foto-evidencia" alt="Evidencia del exhibidor" hidden>
+      <canvas id="canvas-captura" hidden></canvas>
+    </section>
   </main>
 
   <script src="./db-helper.js"></script>
