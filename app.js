@@ -1,3 +1,6 @@
+const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
+const ENDPOINT_VISITAS = `${URL_API}/visitas`;
+
 let eventoInstalacionDiferido = null;
 
 window.addEventListener('beforeinstallprompt', (event) => {
@@ -439,7 +442,6 @@ if ('serviceWorker' in navigator) {
   cargarTiendasModulo3();
 })();
 // ===== Fin Modulo 3 parte 2 =====
-const ENDPOINT_VISITAS = 'https://jsonplaceholder.typicode.com/posts';
 const ETIQUETA_SYNC = 'sync-visitas';
 const badgeRed = document.getElementById('badge-red');
 const mensajeSync = document.getElementById('mensaje-sync');
@@ -596,8 +598,40 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+function descargarCatalogo(tipo) {
+  return fetch(`${URL_API}/${tipo}`)
+    .then((respuesta) => {
+      if (!respuesta.ok) {
+        throw new Error(`Error HTTP ${respuesta.status} al descargar ${tipo}`);
+      }
+      return respuesta.json();
+    });
+}
+
+// Descarga los catálogos del servidor y los guarda en IndexedDB (Módulo 2)
+function sincronizarCatalogos() {
+  return Promise.all([
+    descargarCatalogo('establecimientos'),
+    descargarCatalogo('productos')
+  ])
+    .then((catalogos) => {
+      return Promise.all([
+        DBHelper.guardarCatalogo('establecimientos', catalogos[0]),
+        DBHelper.guardarCatalogo('productos', catalogos[1])
+      ]);
+    })
+    .then(() => {
+      console.log('[Catálogos] Catálogos guardados en IndexedDB.');
+      return window.cargarTiendasModulo3();
+    })
+    .catch((error) => {
+      console.warn('[Catálogos] No se pudieron actualizar, se usa lo guardado:', error.message);
+    });
+}
+
 window.addEventListener('online', () => {
   actualizarIndicadorRed();
+  sincronizarCatalogos();
 
   if (!soportaBackgroundSync()) {
     console.log('[Outbox] Navegador sin SyncManager. Ejecutando respaldo por evento online...');
@@ -620,6 +654,10 @@ btnPurgar.addEventListener('click', () => {
 
 actualizarIndicadorRed();
 renderizarBandeja();
+
+if (navigator.onLine) {
+  sincronizarCatalogos();
+}
 
 if (navigator.onLine && !soportaBackgroundSync()) {
   sincronizarPendientesFallback();
