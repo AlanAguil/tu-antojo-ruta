@@ -21,6 +21,7 @@ const PRECACHE_URLS = [
     './db-helper.js',
     './geo-helper.js',
     './camera-helper.js',
+    './reglas-negocio.js',
     './app.js',
     './icons/icon-192.png',
     './icons/icon-512.png'

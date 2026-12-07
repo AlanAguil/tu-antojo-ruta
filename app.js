@@ -662,3 +662,422 @@ if (navigator.onLine) {
 if (navigator.onLine && !soportaBackgroundSync()) {
   sincronizarPendientesFallback();
 }
+
+// ===== Modulo 4: Pedido, cierre de visita y panel de supervision =====
+(function () {
+  const EVENTO_VISITA = 'visita_completada';
+
+  let productos = [];
+  let tiendas = [];
+  let carrito = {}; // { sku: cantidad }. No guarda precios: se calculan siempre (RN-03)
+  let cerrandoVisita = false;
+
+  const selectRol = document.getElementById('select-rol');
+  const selectTienda = document.getElementById('select-tienda');
+  const selectProducto = document.getElementById('select-producto');
+  const imgProducto = document.getElementById('img-producto');
+  const infoProducto = document.getElementById('info-producto');
+  const inputCantidad = document.getElementById('input-cantidad');
+  const listaPedido = document.getElementById('lista-pedido');
+  const totalPedido = document.getElementById('total-pedido');
+  const selectMetodoPago = document.getElementById('select-metodo-pago');
+  const avisoCredito = document.getElementById('aviso-credito');
+  const mensajePedido = document.getElementById('mensaje-pedido');
+  const btnCerrarVisita = document.getElementById('btn-cerrar-visita');
+
+  function formatoMoneda(monto) {
+    return '$' + monto.toFixed(2);
+  }
+
+  function buscarTienda(idTienda) {
+    return tiendas.find((t) => String(t.idTienda) === String(idTienda)) || null;
+  }
+
+  function nombreProducto(sku) {
+    const producto = productos.find((p) => p.sku === sku);
+    return producto ? producto.nombre : sku;
+  }
+
+  function crearElemento(etiqueta, texto) {
+    const elemento = document.createElement(etiqueta);
+    elemento.textContent = texto;
+    return elemento;
+  }
+
+  function registrarVisitaEnBitacora(folioLocal, resumen) {
+    return abrirDB().then((db) => {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction([STORE_BITACORA], 'readwrite');
+        anotarEnBitacora(tx, folioLocal, EVENTO_VISITA, resumen);
+
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = (event) => reject(event.target.error);
+      });
+    });
+  }
+
+  function leerBitacora() {
+    return abrirDB().then((db) => {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction([STORE_BITACORA], 'readonly');
+        const req = tx.objectStore(STORE_BITACORA).getAll();
+
+        req.onsuccess = (event) => resolve(event.target.result);
+        req.onerror = (event) => reject(event.target.error);
+      });
+    });
+  }
+
+  function actualizarCatalogo(tipo) {
+    return fetch('./api/' + tipo + '.json')
+      .then((respuesta) => {
+        if (!respuesta.ok) {
+          throw new Error('HTTP ' + respuesta.status);
+        }
+        return respuesta.json();
+      })
+      .then((lista) => DBHelper.guardarCatalogo(tipo, lista))
+      .catch((error) => {
+        console.warn('[Modulo 4] Se usa el catálogo local de ' + tipo + ':', error.message);
+      });
+  }
+
+  function cargarCatalogos() {
+    return Promise.all([
+      actualizarCatalogo('establecimientos'),
+      actualizarCatalogo('productos')
+    ])
+      .then(() => Promise.all([
+        DBHelper.obtenerCatalogo('establecimientos'),
+        DBHelper.obtenerCatalogo('productos')
+      ]))
+      .then((catalogos) => {
+        tiendas = catalogos[0];
+        productos = catalogos[1];
+        llenarProductos();
+        return cargarTiendasModulo3(); // El selector de tiendas es del Módulo 3
+      });
+  }
+
+  function llenarProductos() {
+    selectProducto.length = 1;
+    productos.forEach((producto) => {
+      const opcion = crearElemento('option', producto.nombre);
+      opcion.value = producto.sku;
+      selectProducto.appendChild(opcion);
+    });
+  }
+
+  function pedidoActual() {
+    const pedido = calcularPedido(carrito, productos);
+    pedido.metodoPago = selectMetodoPago.value;
+    return pedido;
+  }
+
+  function revisarCredito(total) {
+    const tienda = buscarTienda(selectTienda.value);
+    const permitido = !tienda || creditoPermitido(total, tienda);
+
+    selectMetodoPago.querySelector('option[value="credito"]').disabled = !permitido;
+    avisoCredito.hidden = permitido;
+
+    if (!permitido) {
+      avisoCredito.textContent = 'Crédito bloqueado: el total ' + formatoMoneda(total) +
+        ' excede el límite de ' + formatoMoneda(Number(tienda.limiteCredito || 0)) +
+        '. Cambia a contado o reduce partidas.';
+    }
+  }
+
+  function renderizarPedido() {
+    const pedido = pedidoActual();
+    listaPedido.innerHTML = '';
+
+    pedido.items.forEach((item) => {
+      const li = crearElemento('li', item.cantidad + ' x ' + nombreProducto(item.sku) + ' @ ' +
+        formatoMoneda(item.precioAplicado) + ' = ' + formatoMoneda(item.subtotal) + ' ');
+      const btnQuitar = crearElemento('button', 'Quitar');
+      btnQuitar.type = 'button';
+      btnQuitar.addEventListener('click', () => {
+        delete carrito[item.sku];
+        renderizarPedido();
+      });
+      li.appendChild(btnQuitar);
+      listaPedido.appendChild(li);
+    });
+
+    totalPedido.textContent = formatoMoneda(pedido.totalPedido);
+    revisarCredito(pedido.totalPedido);
+  }
+
+  selectProducto.addEventListener('change', () => {
+    const producto = productos.find((p) => p.sku === selectProducto.value);
+
+    imgProducto.hidden = !producto;
+    infoProducto.textContent = '';
+
+    if (producto) {
+      imgProducto.src = producto.imagenUrl;
+      infoProducto.textContent = 'Unitario ' + formatoMoneda(producto.precioUnitario) +
+        ' · Mayoreo ' + formatoMoneda(producto.precioMayoreo) + ' desde ' +
+        producto.minimoMayoreo + ' · Existencia ' + producto.stockDisponible;
+    }
+  });
+
+  document.getElementById('btn-agregar-producto').addEventListener('click', () => {
+    const producto = productos.find((p) => p.sku === selectProducto.value);
+    if (!producto) {
+      mensajePedido.textContent = 'Selecciona un producto.';
+      return;
+    }
+
+    const cantidad = Number(inputCantidad.value);
+    // Si el producto ya estaba, se suman las cantidades y así puede alcanzar el mayoreo
+    const acumulada = (carrito[producto.sku] || 0) + cantidad;
+    const error = validarCantidad(producto, cantidad) || validarCantidad(producto, acumulada);
+
+    if (error) {
+      mensajePedido.textContent = error;
+      return;
+    }
+
+    carrito[producto.sku] = acumulada;
+    inputCantidad.value = '1';
+    mensajePedido.textContent = '';
+    renderizarPedido();
+  });
+
+  // El límite de crédito depende de la tienda elegida
+  selectTienda.addEventListener('change', renderizarPedido);
+  // El Plan B cambia la tienda por código y eso no dispara 'change'
+  document.getElementById('form-plan-b').addEventListener('submit', renderizarPedido);
+
+  /* ---------- Cierre de visita ---------- */
+
+  // Foto fija de la visita para la bitácora: sobrevive a "Purgar Historial Sincronizado"
+  function resumirVisita(visita, tienda) {
+    const pedido = visita.pedido;
+
+    return {
+      idTienda: visita.idTienda,
+      nombreTienda: tienda.nombreTienda,
+      totalPedido: pedido ? pedido.totalPedido : 0,
+      metodoPago: pedido ? pedido.metodoPago : null,
+      items: pedido ? pedido.items : [],
+      validacionGeocerca: visita.registroVisita.validacionGeocerca,
+      estadoExhibidor: visita.observacionAnaquel.estadoExhibidor,
+      requiereMantenimiento: visita.observacionAnaquel.requiereMantenimiento
+    };
+  }
+
+  function reiniciarPedido() {
+    carrito = {};
+    selectProducto.value = '';
+    selectMetodoPago.value = 'contado';
+    inputCantidad.value = '1';
+    imgProducto.hidden = true;
+    infoProducto.textContent = '';
+    renderizarPedido();
+  }
+
+  function cerrarVisita() {
+    let tienda = null;
+    let visita = null;
+
+    // 1. RN-01, RN-02 y RN-05 las valida el Módulo 3
+    return obtenerDatosVisitaModulo3()
+      .then((datos) => {
+        // La tienda válida es la del registro de presencia, no la del selector
+        tienda = buscarTienda(datos.registroVisita.idTienda);
+        if (!tienda) {
+          throw new Error('La tienda de la visita no está en el catálogo local.');
+        }
+
+        // 2. RN-03: se recalcula con el catálogo al momento de cerrar
+        const pedido = pedidoActual();
+        // 3. RN-04 y mínimo de compra
+        const errores = validarPedido(pedido, tienda);
+        if (errores.length > 0) {
+          throw new Error(errores.join(' '));
+        }
+
+        const folioLocal = datos.registroVisita.idVisita;
+        const fechaCreacion = new Date().toISOString();
+
+        visita = {
+          folioLocal: folioLocal,
+          idTienda: tienda.idTienda,
+          fechaCreacion: fechaCreacion,
+          pedido: pedido.items.length === 0 ? null : Object.assign(
+            { folioLocal: folioLocal, idTienda: tienda.idTienda, fechaCreacion: fechaCreacion },
+            pedido
+          ),
+          observacionAnaquel: datos.observacionAnaquel,
+          registroVisita: datos.registroVisita
+        };
+
+        // 4. Módulo 3: intenta el POST y, si no hay red, encola en el Outbox
+        return enviarVisita(visita);
+      })
+      .then((registro) => {
+        // 5. Bitácora de visitas completadas
+        return registrarVisitaEnBitacora(registro.folioLocal, resumirVisita(visita, tienda))
+          .then(() => registro);
+      });
+  }
+
+  btnCerrarVisita.addEventListener('click', () => {
+    if (cerrandoVisita) {
+      return; // Evita guardar dos veces con un doble toque
+    }
+
+    cerrandoVisita = true;
+    btnCerrarVisita.disabled = true;
+    mensajePedido.textContent = 'Guardando visita...';
+
+    cerrarVisita()
+      .then((registro) => {
+        reiniciarPedido();
+        reiniciarModulo3();
+        mensajePedido.textContent = 'Visita ' + registro.folioLocal + ' guardada (' + registro.estatusSync + ').';
+        return renderizarPanel();
+      })
+      .catch((error) => {
+        mensajePedido.textContent = error.message;
+      })
+      .finally(() => {
+        cerrandoVisita = false;
+        btnCerrarVisita.disabled = false;
+      });
+  });
+
+  /* ---------- Panel de supervisión ---------- */
+
+  function contarEnOutbox(outbox, estado) {
+    return outbox.filter((v) => v.estatusSync === estado).length;
+  }
+
+  function pintarIndicadores(indicadores, outbox) {
+    const activas = tiendas.filter((t) => t.activo === true).length;
+    const filas = [
+      ['Visitas completadas', indicadores.visitas],
+      ['Cobertura de tiendas', indicadores.tiendasVisitadas + ' de ' + activas],
+      ['Pedidos levantados', indicadores.pedidos],
+      ['Venta total', formatoMoneda(indicadores.montoTotal)],
+      ['Venta de contado', formatoMoneda(indicadores.montoContado)],
+      ['Venta a crédito', formatoMoneda(indicadores.montoCredito)],
+      ['Ticket promedio', formatoMoneda(indicadores.ticketPromedio)],
+      ['Visitas en sitio', indicadores.enSitio],
+      ['Fuera de rango', indicadores.fueraRango],
+      ['Registro manual', indicadores.manual],
+      ['Anaqueles vacíos o invadidos', indicadores.anaquelCritico],
+      ['Requieren mantenimiento', indicadores.mantenimiento],
+      ['Pendientes de enviar (total)', contarEnOutbox(outbox, 'pendiente')],
+      ['Con error de envío (total)', contarEnOutbox(outbox, 'error')]
+    ];
+
+    const contenedor = document.getElementById('indicadores');
+    contenedor.innerHTML = '';
+
+    filas.forEach((fila) => {
+      const tarjeta = document.createElement('div');
+      tarjeta.className = 'indicador';
+      tarjeta.appendChild(crearElemento('strong', String(fila[1])));
+      tarjeta.appendChild(crearElemento('span', fila[0]));
+      contenedor.appendChild(tarjeta);
+    });
+  }
+
+  function pintarConsolidado(piezasPorSku) {
+    const lista = document.getElementById('lista-consolidado');
+    lista.innerHTML = '';
+
+    Object.keys(piezasPorSku).forEach((sku) => {
+      lista.appendChild(crearElemento('li', nombreProducto(sku) + ': ' + piezasPorSku[sku]));
+    });
+  }
+
+  function pintarBitacora(visitas, outbox) {
+    const lista = document.getElementById('lista-bitacora');
+    lista.innerHTML = '';
+
+    visitas.forEach((visita) => {
+      const enOutbox = outbox.find((v) => v.folioLocal === visita.folio);
+      // Si ya no está en el outbox fue purgada, y solo se purgan las sincronizadas
+      const estado = enOutbox ? enOutbox.estatusSync : 'sincronizado';
+      const hora = new Date(visita.fecha).toLocaleTimeString();
+      const li = crearElemento('li', hora + ' · ' + visita.nombreTienda + ' · ' +
+        formatoMoneda(visita.totalPedido) + ' ' + (visita.metodoPago || 'sin pedido') + ' · ' +
+        visita.validacionGeocerca + ' · anaquel ' + visita.estadoExhibidor + ' · ' + estado);
+      li.className = 'estado-' + estado;
+      lista.appendChild(li);
+    });
+
+    if (visitas.length === 0) {
+      lista.appendChild(crearElemento('li', 'Aún no hay visitas completadas hoy.'));
+    }
+  }
+
+  function renderizarPanel() {
+    return Promise.all([
+      leerBitacora(),
+      DBHelper.obtenerVisitas()
+    ])
+      .then((resultados) => {
+        const visitasHoy = resultados[0]
+          .filter((e) => e.evento === EVENTO_VISITA && esDeHoy(e.fecha))
+          .map((e) => Object.assign({ folio: e.folioLocal, fecha: e.fecha }, e.detalle));
+        const indicadores = calcularIndicadores(visitasHoy);
+
+        pintarIndicadores(indicadores, resultados[1]);
+        pintarConsolidado(indicadores.productos);
+        pintarBitacora(visitasHoy, resultados[1]);
+      })
+      .catch((error) => {
+        console.error('[Modulo 4] No se pudo armar el panel:', error);
+      });
+  }
+
+  /* ---------- Selector de rol ---------- */
+
+  function aplicarRol(rol) {
+    const esSupervisor = rol === 'supervisor';
+
+    ['vista-inicio-visita', 'vista-anaquel', 'vista-pedido'].forEach((id) => {
+      document.getElementById(id).hidden = esSupervisor;
+    });
+    document.getElementById('vista-supervision').hidden = !esSupervisor;
+
+    if (esSupervisor) {
+      document.getElementById('btn-apagar-camara').click(); // No dejar el sensor encendido
+      renderizarPanel();
+    }
+  }
+
+  selectRol.addEventListener('change', () => {
+    localStorage.setItem('rol', selectRol.value);
+    aplicarRol(selectRol.value);
+  });
+
+  document.getElementById('btn-actualizar-panel').addEventListener('click', renderizarPanel);
+
+  // El Service Worker avisa cuando sincroniza en segundo plano
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data && event.data.tipo === 'OUTBOX_SINCRONIZADO') {
+        renderizarPanel();
+      }
+    });
+  }
+
+  selectRol.value = localStorage.getItem('rol') || 'preventista';
+
+  cargarCatalogos()
+    .then(() => {
+      renderizarPedido();
+      aplicarRol(selectRol.value);
+    })
+    .catch((error) => {
+      console.error('[Modulo 4] Error al iniciar:', error);
+      mensajePedido.textContent = 'No se pudieron cargar los catálogos.';
+    });
+})();

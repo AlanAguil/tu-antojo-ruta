@@ -25,6 +25,14 @@
   <main id="contenido">
     <button id="btn-instalar" type="button" hidden>Instalar App</button>
 
+    <section id="vista-rol" class="card">
+      <label for="select-rol">Rol operativo</label>
+      <select id="select-rol">
+        <option value="preventista">Preventista</option>
+        <option value="supervisor">Supervisor</option>
+      </select>
+    </section>
+
     <section id="vista-sincronizacion" class="card">
       <h2>Sincronización</h2>
       <p id="badge-red" class="badge">Comprobando conexión...</p>
@@ -55,7 +63,8 @@
 
       <section id="aviso-permiso-geo" class="card aviso" hidden>
         <h3>Antes de compartir tu ubicación</h3>
-        <p>Necesitamos tu ubicación para adjuntar las coordenadas a la visita y calcular la distancia a la tienda. La lectura se hace solo cuando tú la confirmas.</p>
+        <p>Necesitamos tu ubicación para adjuntar las coordenadas a la visita y calcular la distancia a la tienda. La
+          lectura se hace solo cuando tú la confirmas.</p>
         <button id="btn-confirmar-ubicacion" type="button">Compartir mi ubicación</button>
       </section>
 
@@ -71,7 +80,8 @@
 
       <section id="plan-b-geo" class="card aviso" hidden>
         <h3>Plan B: registro manual</h3>
-        <p id="instruccion-permiso-geo" hidden>El permiso de ubicación está bloqueado. Para reactivarlo, abre el candado o el icono de ajustes del sitio en la barra de direcciones, permite la ubicación y vuelve a intentar.</p>
+        <p id="instruccion-permiso-geo" hidden>El permiso de ubicación está bloqueado. Para reactivarlo, abre el candado
+          o el icono de ajustes del sitio en la barra de direcciones, permite la ubicación y vuelve a intentar.</p>
 
         <form id="form-plan-b">
           <label for="select-justificacion">Justificación</label>
@@ -101,7 +111,8 @@
         <option value="vacio">Vacío</option>
         <option value="invadido">Invadido</option>
       </select>
-      <p id="aviso-foto-obligatoria" class="aviso" hidden>Exhibidor vacío o invadido: la fotografía es obligatoria para cerrar la visita.</p>
+      <p id="aviso-foto-obligatoria" class="aviso" hidden>Exhibidor vacío o invadido: la fotografía es obligatoria para
+        cerrar la visita.</p>
 
       <label for="input-comentarios">Comentarios</label>
       <textarea id="input-comentarios" rows="3"></textarea>
@@ -114,7 +125,8 @@
 
       <section id="aviso-permiso-camara" class="card aviso" hidden>
         <h3>Antes de encender la cámara</h3>
-        <p>Esta aplicación requiere acceso a tu cámara únicamente para capturar la evidencia del exhibidor. La vista previa ocurre en tu dispositivo y solo se guarda la foto que tú captures.</p>
+        <p>Esta aplicación requiere acceso a tu cámara únicamente para capturar la evidencia del exhibidor. La vista
+          previa ocurre en tu dispositivo y solo se guarda la foto que tú captures.</p>
         <p>Se encenderá primero la cámara trasera. Después podrás cambiar a la frontal.</p>
         <button id="btn-confirmar-permiso-camara" type="button">Aceptar y Encender Cámara</button>
       </section>
@@ -131,12 +143,56 @@
       <img id="foto-evidencia" alt="Evidencia del exhibidor" hidden>
       <canvas id="canvas-captura" hidden></canvas>
     </section>
+
+    <!-- Modulo 4: Pedido y cierre de visita -->
+    <section id="vista-pedido" class="card">
+      <h2>Pedido</h2>
+
+      <label for="select-producto">Producto</label>
+      <select id="select-producto">
+        <option value="">Selecciona un producto</option>
+      </select>
+      <img id="img-producto" alt="" width="64" height="64" hidden>
+      <p id="info-producto"></p>
+
+      <label for="input-cantidad">Cantidad</label>
+      <input type="number" id="input-cantidad" min="1" step="1" value="1" inputmode="numeric">
+      <button id="btn-agregar-producto" type="button">Agregar al pedido</button>
+
+      <ul id="lista-pedido"></ul>
+      <p>Total: <strong id="total-pedido">$0.00</strong></p>
+
+      <label for="select-metodo-pago">Método de pago</label>
+      <select id="select-metodo-pago">
+        <option value="contado">Contado</option>
+        <option value="credito">Crédito</option>
+      </select>
+      <p id="aviso-credito" class="aviso" hidden></p>
+
+      <button id="btn-cerrar-visita" type="button">Cerrar visita</button>
+      <p id="mensaje-pedido" role="status"></p>
+    </section>
+
+    <section id="vista-supervision" class="card" hidden>
+      <h2>Panel del día</h2>
+      <button id="btn-actualizar-panel" type="button">Actualizar</button>
+      <div id="indicadores"></div>
+
+      <h3>Surtido para almacén</h3>
+      <ul id="lista-consolidado"></ul>
+
+      <h3>Bitácora de visitas completadas</h3>
+      <ul id="lista-bitacora"></ul>
+    </section>
+
   </main>
 
   <script src="./db-helper.js"></script>
   <script src="./geo-helper.js"></script>
   <script src="./camera-helper.js"></script>
   <script src="./app.js"></script>
+  <script src="./reglas-negocio.js"></script>
+
 </body>
 
 </html>
