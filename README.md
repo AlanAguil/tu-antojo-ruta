@@ -72,27 +72,27 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v5` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
-| `catalogos-v2` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
-| `catalogos-v2` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
-| `imagenes-v2` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
-| `historial-v2` | `/api/historial` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
+| `app-shell-v7` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `catalogos-v7` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
+| `catalogos-v7` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
+| `imagenes-v7` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
+| `historial-v7` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
 
 - **Instalación:** `install` precachea el App Shell (`PRECACHE_URLS`) y llama a `skipWaiting()`.
 - **Control de versiones:** `activate` borra con `Promise.all()` toda caché que no esté en la lista
   blanca y después llama a `clients.claim()`. Para publicar una versión nueva basta con cambiar el
-  sufijo (`-v4` → `-v5`).
+  sufijo (`-v6` → `-v7`).
 - **TTL con `x-sw-timestamp`:** antes de guardar una respuesta, `crearRespuestaConTimestamp()` la
   reconstruye agregando la cabecera `x-sw-timestamp` con `Date.now()`. `esRespuestaFresca()` compara
   esa marca contra el TTL; si expiró (o no tiene marca) se vuelve a pedir a la red.
 - **FIFO:** `limpiarCacheLimitado()` elimina la entrada más antigua (`keys[0]`) hasta dejar la caché
-  de imágenes en 30 elementos. Solo se aplica a `imagenes-v2`.
+  de imágenes en 30 elementos. Solo se aplica a `imagenes-v7`.
 - **Solo respuestas 200:** las respuestas 404 o 500 no se guardan en caché.
 - **Sin red (Cache First):** si la copia en caché expiró pero no hay red, se entrega esa copia
   vencida; si no existe ninguna, se regresa un JSON `{ error: true, mensaje: 'Servicio no disponible sin red' }`
   con estado 503.
 - **Sin red (Network First):** se usa la copia en caché solo si sigue dentro de su TTL; si no, se
-  regresa un JSON `{ error: true, mensaje: ... }` en lugar de fallar.
+  regresa un JSON `{ error: true, mensaje: ... }` con estado 503.
 - Solo se interceptan peticiones `GET`; los `POST` del Outbox pasan directo a la red.
 
 ## Módulo 2 – Motor de Persistencia (IndexedDB + Patrón Outbox)
@@ -187,3 +187,4 @@ DBHelper.encolarVisita({
 - `reglas-negocio.js`: precio por volumen (RN-03), límite de crédito (RN-04), pedido mínimo e indicadores del día.
 - Los catálogos se descargan de la API y se guardan en IndexedDB. Sin red se usa la copia local.
 - El rol Supervisor muestra indicadores, surtido consolidado y bitácora de visitas del día.
+- El panel también lista el historial guardado en el servidor (`GET /api/visitas`), servido con Network First.

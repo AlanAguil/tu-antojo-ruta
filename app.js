@@ -1005,7 +1005,54 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     }
   }
 
+  /* ---------- Historial del servidor ---------- */
+
+  function describirVisitaServidor(visita) {
+    const tienda = buscarTienda(visita.idTienda);
+    const nombre = tienda ? tienda.nombreTienda : 'Tienda ' + visita.idTienda;
+    const total = visita.pedido ? formatoMoneda(visita.pedido.totalPedido) : 'sin pedido';
+
+    return new Date(visita.fechaCreacion).toLocaleString() + ' · ' + nombre + ' · ' + total;
+  }
+
+  function pintarHistorial(visitas) {
+    const lista = document.getElementById('lista-historial');
+    lista.innerHTML = '';
+
+    visitas.slice().reverse().forEach((visita) => {
+      lista.appendChild(crearElemento('li', describirVisitaServidor(visita)));
+    });
+
+    if (visitas.length === 0) {
+      lista.appendChild(crearElemento('li', 'El servidor aún no tiene visitas.'));
+    }
+  }
+
+  // El Service Worker atiende este GET con Network First: sin red entrega la última copia
+  function cargarHistorial() {
+    const mensajeHistorial = document.getElementById('mensaje-historial');
+
+    return fetch(ENDPOINT_VISITAS)
+      .then((respuesta) => {
+        if (!respuesta.ok) {
+          throw new Error(`Error HTTP ${respuesta.status} al consultar el historial`);
+        }
+        return respuesta.json();
+      })
+      .then((visitas) => {
+        pintarHistorial(visitas);
+        mensajeHistorial.textContent = navigator.onLine ? '' : 'Sin conexión: se muestra la última copia guardada.';
+      })
+      .catch((error) => {
+        console.warn('[Historial] No disponible:', error.message);
+        document.getElementById('lista-historial').innerHTML = '';
+        mensajeHistorial.textContent = 'El historial no está disponible sin conexión.';
+      });
+  }
+
   function renderizarPanel() {
+    cargarHistorial(); // No se espera, para no retrasar el panel local
+
     return Promise.all([
       leerBitacora(),
       DBHelper.obtenerVisitas()
