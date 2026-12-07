@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TuAntojo Ruta</title>
+
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#c0392b">
+
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="TuAntojo">
+
+  <link rel="stylesheet" href="./styles.css">
+</head>
+
+<body>
+  <header>
+    <h1>TuAntojo Ruta</h1>
+  </header>
+
+  <main id="contenido">
+    <button id="btn-instalar" type="button" hidden>Instalar App</button>
+
+    <section id="aviso-ios" hidden>
+      <p>Para instalar la app en tu iPhone:</p>
+      <ol>
+        <li>Toca el botón <strong>Compartir</strong> de Safari.</li>
+        <li>Elige <strong>Agregar a inicio</strong>.</li>
+      </ol>
+    </section>
+
+    <video id="video-camara" autoplay playsinline muted hidden></video>
+  </main>
+
+  <script src="./db-helper.js"></script>
+  <script src="./geo-helper.js"></script>
+  <script src="./camera-helper.js"></script>
+  <script src="./app.js"></script>
+</body>
+
+</html>
