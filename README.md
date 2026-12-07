@@ -27,10 +27,11 @@ tu-antojo-ruta/
 ├── index.html         App Shell
 ├── manifest.json      Instalabilidad (Android / iOS)
 ├── sw.js              Service Worker: estrategias de caché
-├── app.js             Instalación, aviso iOS y registro del Service Worker
+├── app.js             Instalación, aviso iOS, Service Worker, Outbox, cámara/GPS y panel
 ├── db-helper.js       Módulo 2: IndexedDB + Outbox
-├── geo-helper.js      Módulo 3: geolocalización (pendiente)
-├── camera-helper.js   Módulo 3: cámara (pendiente)
+├── geo-helper.js      Módulo 3: geolocalización y geocerca
+├── camera-helper.js   Módulo 3: cámara y compresión de foto
+├── reglas-negocio.js  Módulo 4: precios, crédito e indicadores
 ├── styles.css
 └── icons/             icon-192.png, icon-512.png
 ```
@@ -41,10 +42,10 @@ Responsable: Laura Lizet Pérez Bosques
 
 ### App Shell (`index.html`)
 
-- Carga `styles.css` y los módulos JS en orden: `db-helper.js`, `geo-helper.js`, `camera-helper.js`, `app.js`.
+- Carga `styles.css` y los módulos JS en orden: `db-helper.js`, `geo-helper.js`, `camera-helper.js`, `reglas-negocio.js`, `app.js`.
 - Enlaza `manifest.json` y define `theme-color` (`#c0392b`).
 - Soporte iOS: `<link rel="apple-touch-icon">`, `apple-mobile-web-app-capable` y `apple-mobile-web-app-title`.
-- Incluye la etiqueta `<video autoplay playsinline muted>` que usará el módulo de cámara (`playsinline` evita que iOS abra el video en pantalla completa).
+- Incluye la etiqueta `<video autoplay playsinline muted>` que usa el módulo de cámara (`playsinline` evita que iOS abra el video en pantalla completa).
 
 ### Manifest (`manifest.json`)
 
@@ -71,21 +72,21 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v3` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
-| `catalogos-v1` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
-| `catalogos-v1` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
-| `imagenes-v1` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
-| `historial-v1` | `/api/historial` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
+| `app-shell-v5` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `catalogos-v2` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
+| `catalogos-v2` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
+| `imagenes-v2` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
+| `historial-v2` | `/api/historial` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
 
 - **Instalación:** `install` precachea el App Shell (`PRECACHE_URLS`) y llama a `skipWaiting()`.
 - **Control de versiones:** `activate` borra con `Promise.all()` toda caché que no esté en la lista
   blanca y después llama a `clients.claim()`. Para publicar una versión nueva basta con cambiar el
-  sufijo (`-v1` → `-v2`).
+  sufijo (`-v4` → `-v5`).
 - **TTL con `x-sw-timestamp`:** antes de guardar una respuesta, `crearRespuestaConTimestamp()` la
   reconstruye agregando la cabecera `x-sw-timestamp` con `Date.now()`. `esRespuestaFresca()` compara
   esa marca contra el TTL; si expiró (o no tiene marca) se vuelve a pedir a la red.
 - **FIFO:** `limpiarCacheLimitado()` elimina la entrada más antigua (`keys[0]`) hasta dejar la caché
-  de imágenes en 30 elementos. Solo se aplica a `imagenes-v1`.
+  de imágenes en 30 elementos. Solo se aplica a `imagenes-v2`.
 - **Solo respuestas 200:** las respuestas 404 o 500 no se guardan en caché.
 - **Sin red (Cache First):** si la copia en caché expiró pero no hay red, se entrega esa copia
   vencida; si no existe ninguna, se regresa un JSON `{ error: true, mensaje: 'Servicio no disponible sin red' }`
@@ -169,3 +170,20 @@ DBHelper.encolarVisita({
   .then((visita) => console.log('En cola:', visita.folioLocal))
   .catch((error) => console.error(error));
 ```
+
+## Módulo 3 – Sincronización, cámara y GPS
+
+- **Sincronización:** al cerrar la visita se intenta un `POST` a la API. Con respuesta correcta se guarda
+  como `sincronizado`. Si falla, se guarda como `pendiente` y se registra la etiqueta `sync-visitas`.
+- **Evento `sync` (`sw.js`):** procesa los pendientes con la pestaña cerrada y avisa a la página con
+  `postMessage` (`OUTBOX_SINCRONIZADO`). Un indicador evita dos barridos a la vez.
+- **Respaldo sin `SyncManager` (Safari/iOS):** el evento `online` ejecuta `sincronizarPendientesFallback()`.
+  Una visita sincronizada ya no cambia (RN-07) y el servidor ignora folios repetidos, así que no hay envíos duplicados.
+- **GPS (`geo-helper.js`):** pre-permiso antes del cuadro nativo, geocerca con Haversine (RN-02) y Plan B manual (RN-01).
+- **Cámara (`camera-helper.js`):** pre-permiso, `track.stop()` al apagar o alternar, y foto reducida a 800 px en JPEG 0.7 (RN-06).
+
+## Módulo 4 – Lógica de negocio y panel de supervisión
+
+- `reglas-negocio.js`: precio por volumen (RN-03), límite de crédito (RN-04), pedido mínimo e indicadores del día.
+- Los catálogos se descargan de la API y se guardan en IndexedDB. Sin red se usa la copia local.
+- El rol Supervisor muestra indicadores, surtido consolidado y bitácora de visitas del día.

@@ -631,7 +631,7 @@ function sincronizarCatalogos() {
 
 window.addEventListener('online', () => {
   actualizarIndicadorRed();
-  sincronizarCatalogos();
+  window.cargarCatalogosModulo4();
 
   if (!soportaBackgroundSync()) {
     console.log('[Outbox] Navegador sin SyncManager. Ejecutando respaldo por evento online...');
@@ -654,10 +654,6 @@ btnPurgar.addEventListener('click', () => {
 
 actualizarIndicadorRed();
 renderizarBandeja();
-
-if (navigator.onLine) {
-  sincronizarCatalogos();
-}
 
 if (navigator.onLine && !soportaBackgroundSync()) {
   sincronizarPendientesFallback();
@@ -728,25 +724,11 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     });
   }
 
-  function actualizarCatalogo(tipo) {
-    return fetch('./api/' + tipo + '.json')
-      .then((respuesta) => {
-        if (!respuesta.ok) {
-          throw new Error('HTTP ' + respuesta.status);
-        }
-        return respuesta.json();
-      })
-      .then((lista) => DBHelper.guardarCatalogo(tipo, lista))
-      .catch((error) => {
-        console.warn('[Modulo 4] Se usa el catálogo local de ' + tipo + ':', error.message);
-      });
-  }
-
   function cargarCatalogos() {
-    return Promise.all([
-      actualizarCatalogo('establecimientos'),
-      actualizarCatalogo('productos')
-    ])
+    // Con red se descarga primero el catálogo de la API; sin red se usa lo guardado
+    const descarga = navigator.onLine ? sincronizarCatalogos() : Promise.resolve();
+
+    return descarga
       .then(() => Promise.all([
         DBHelper.obtenerCatalogo('establecimientos'),
         DBHelper.obtenerCatalogo('productos')
@@ -755,6 +737,7 @@ if (navigator.onLine && !soportaBackgroundSync()) {
         tiendas = catalogos[0];
         productos = catalogos[1];
         llenarProductos();
+        renderizarPedido();
         return cargarTiendasModulo3(); // El selector de tiendas es del Módulo 3
       });
   }
@@ -779,6 +762,9 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     const permitido = !tienda || creditoPermitido(total, tienda);
 
     selectMetodoPago.querySelector('option[value="credito"]').disabled = !permitido;
+    if (!permitido && selectMetodoPago.value === 'credito') {
+      selectMetodoPago.value = 'contado';
+    }
     avisoCredito.hidden = permitido;
 
     if (!permitido) {
@@ -812,11 +798,13 @@ if (navigator.onLine && !soportaBackgroundSync()) {
   selectProducto.addEventListener('change', () => {
     const producto = productos.find((p) => p.sku === selectProducto.value);
 
-    imgProducto.hidden = !producto;
+    imgProducto.hidden = !producto || !producto.imagenUrl;
     infoProducto.textContent = '';
 
     if (producto) {
-      imgProducto.src = producto.imagenUrl;
+      if (producto.imagenUrl) {
+        imgProducto.src = producto.imagenUrl;
+      }
       infoProducto.textContent = 'Unitario ' + formatoMoneda(producto.precioUnitario) +
         ' · Mayoreo ' + formatoMoneda(producto.precioMayoreo) + ' desde ' +
         producto.minimoMayoreo + ' · Existencia ' + producto.stockDisponible;
@@ -1071,9 +1059,11 @@ if (navigator.onLine && !soportaBackgroundSync()) {
 
   selectRol.value = localStorage.getItem('rol') || 'preventista';
 
+  // Al volver la red, el handler 'online' recarga también los catálogos de este módulo
+  window.cargarCatalogosModulo4 = cargarCatalogos;
+
   cargarCatalogos()
     .then(() => {
-      renderizarPedido();
       aplicarRol(selectRol.value);
     })
     .catch((error) => {
