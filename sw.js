@@ -1,6 +1,6 @@
 importScripts('./db-helper.js');
 
-const CACHE_SHELL = 'app-shell-v3';
+const CACHE_SHELL = 'app-shell-v4';
 const CACHE_CATALOGOS = 'catalogos-v1';
 const CACHE_IMAGENES = 'imagenes-v1';
 const CACHE_HISTORIAL = 'historial-v1';
@@ -18,6 +18,7 @@ const PRECACHE_URLS = [
     './db-helper.js',
     './geo-helper.js',
     './camera-helper.js',
+    './reglas-negocio.js',
     './app.js',
     './icons/icon-192.png',
     './icons/icon-512.png'
