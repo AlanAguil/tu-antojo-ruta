@@ -56,7 +56,7 @@ Responsable: Laura Lizet Pérez Bosques
 | `display` | `standalone` |
 | `orientation` | `portrait` |
 | `theme_color` / `background_color` | `#c0392b` / `#ffffff` |
-| `icons` | PNG 192x192 (`any maskable`) y 512x512 |
+| `icons` | PNG 192x192 (`any`) y 512x512 |
 
 ### Instalación (`app.js`)
 
@@ -71,7 +71,7 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v1` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `app-shell-v3` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
 | `catalogos-v1` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
 | `catalogos-v1` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
 | `imagenes-v1` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
@@ -104,25 +104,30 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
 
 ### Base de datos
 
-- Nombre: `tuantojo-ruta-db` · Versión: `1`
-- El esquema se crea en `onupgradeneeded`.
-- Cada operación se resuelve en `tx.oncomplete` y se rechaza en `tx.onerror` / `tx.onabort`,
-  así la promesa solo se cumple cuando los datos ya quedaron escritos.
+- Nombre: `tuantojo-ruta-db` · Versión: `2`
+- El esquema se crea en `onupgradeneeded`. Al pasar de la versión 1 a la 2 se recrea `outbox_visitas`,
+  porque el campo de sincronización cambió de `estado` a `estatusSync`.
+- Cada función abre la base con `abrirDB()` y envuelve su transacción en un `new Promise()`.
+- Las escrituras se resuelven en `tx.oncomplete` (la promesa solo se cumple cuando los datos ya
+  quedaron escritos) y las lecturas en `req.onsuccess`. Los errores se rechazan en `tx.onerror` / `req.onerror`.
 
 | Store | keyPath | Índices | Contenido |
 |---|---|---|---|
 | `catalogos` | `[tipo, id]` | `por_tipo` | Establecimientos (`id = idTienda`) y productos (`id = sku`) para trabajar sin red |
-| `outbox_visitas` | `folioLocal` | `por_estado`, `por_tienda`, `por_fecha` | Visitas completas (pedido, observación de anaquel, registro de visita) con su estado de sincronización |
-| `bitacora_local` | `id` (autoIncrement) | `por_folio`, `por_fecha` | Registro de eventos: encolada, editada, error_envio, sincronizada, purga… |
+| `outbox_visitas` | `folioLocal` | `por_estatusSync` | Visitas completas (pedido, observación de anaquel, registro de visita) con su `estatusSync` |
+| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado: pendiente, sincronizado, error, purga_sincronizados |
 
-### Estados de una visita
+### Estados de una visita (`estatusSync`)
+
+El campo se llama `estatusSync`, como en la entidad `RegistroVisita` del documento. Además de
+`pendiente` y `sincronizado`, admite `error`, que el alcance del Módulo 2 exige manejar.
 
 ```
            encolarVisita()                marcarSincronizada()
  (nueva) ─────────────────► pendiente ─────────────────────────► sincronizado
-                              │  ▲                                    ▲
-               marcarError()  │  │ actualizarVisita()                 │
-                              ▼  │                                    │
+                              │                                       ▲
+               marcarError()  │                                       │
+                              ▼                                       │
                              error ───────────────────────────────────┘
                                          marcarSincronizada()
 
@@ -130,10 +135,11 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
  purgarSincronizados()          → única forma de borrar visitas sincronizadas (RN-07)
 ```
 
-- **RN-07 (inmutabilidad):** `actualizarVisita()` y `eliminarVisita()` rechazan con
-  `RegistroInmutableError` si la visita ya está `sincronizado`.
-- **Sin duplicados:** `marcarSincronizada()` es idempotente; si la visita ya estaba sincronizada
-  regresa `{ cambio: false }` y no la vuelve a registrar.
+- **RN-07 (inmutabilidad):** no existe ninguna función para editar o eliminar una visita
+  individualmente, y `actualizarEstadoRegistro()` no modifica una visita cuyo `estatusSync` ya es `sincronizado`.
+  La única forma de quitarlas es `purgarSincronizados()`.
+- **Sin duplicados:** como una visita sincronizada ya no cambia, el evento `sync` y el respaldo
+  `online` no la registran dos veces.
 - Un folio repetido no sobrescribe una visita existente (`add()` en lugar de `put()`).
 
 ### API de `DBHelper`
@@ -142,17 +148,14 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
 |---|---|---|
 | `guardarCatalogo(tipo, elementos)` | número guardado | Reemplaza el catálogo `'establecimientos'` o `'productos'` |
 | `obtenerCatalogo(tipo)` | arreglo | Lista del catálogo |
-| `obtenerElementoCatalogo(tipo, id)` | objeto o `null` | Una tienda (por `idTienda`) o un producto (por `sku`) |
+| `generarFolio()` | texto | Folio local único para una visita |
 | `encolarVisita(visita)` | visita | Guarda como `pendiente` (sin red) |
 | `registrarVisitaSincronizada(visita)` | visita | Guarda como `sincronizado` (POST exitoso) |
-| `obtenerPendientes()` | arreglo | `pendiente` + `error`, de la más antigua a la más nueva |
-| `obtenerVisitas(estado?)` / `obtenerVisita(folio)` | arreglo / objeto | Consultas de la bandeja |
-| `actualizarVisita(folio, cambios)` / `eliminarVisita(folio)` | visita / `true` | Solo para visitas no sincronizadas |
-| `marcarSincronizada(folio, respuesta?)` | `{ visita, cambio }` | Tras un envío exitoso |
-| `marcarError(folio, mensaje)` | `{ visita, cambio }` | Tras un envío fallido (suma `intentos`) |
+| `obtenerVisitas(estado?)` | arreglo | Visitas de la bandeja; sin estado regresa todas |
+| `obtenerPendientes()` | arreglo | Visitas en `pendiente` y `error`, para reintentar el envío |
+| `marcarSincronizada(folio)` | `true` | Tras un envío exitoso (usa `actualizarEstadoRegistro`) |
+| `marcarError(folio, mensaje)` | `true` | Tras un envío fallido; el mensaje queda en la bitácora |
 | `purgarSincronizados()` | número eliminado | Botón "Purgar Historial Sincronizado" |
-| `contarPorEstado()` | `{ pendiente, sincronizado, error }` | Indicadores para la interfaz |
-| `obtenerBitacora(folio?)` / `registrarEvento(folio, evento, detalle)` | arreglo / `true` | Bitácora local |
 
 ### Ejemplo
 

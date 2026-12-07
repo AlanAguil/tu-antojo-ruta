@@ -1,6 +1,6 @@
 importScripts('./db-helper.js');
 
-const CACHE_SHELL = 'app-shell-v2';
+const CACHE_SHELL = 'app-shell-v3';
 const CACHE_CATALOGOS = 'catalogos-v1';
 const CACHE_IMAGENES = 'imagenes-v1';
 const CACHE_HISTORIAL = 'historial-v1';
@@ -11,6 +11,7 @@ const TTL_IMAGENES = 12 * 60 * 60;
 const TTL_HISTORIAL = 24 * 60 * 60; 
 
 const PRECACHE_URLS = [
+    './',
     './index.html',
     './styles.css',
     './manifest.json',
