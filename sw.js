@@ -1,6 +1,9 @@
 importScripts('./db-helper.js');
 
-const CACHE_SHELL = 'app-shell-v3';
+const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
+const ENDPOINT_VISITAS = `${URL_API}/visitas`;
+
+const CACHE_SHELL = 'app-shell-v4';
 const CACHE_CATALOGOS = 'catalogos-v1';
 const CACHE_IMAGENES = 'imagenes-v1';
 const CACHE_HISTORIAL = 'historial-v1';
@@ -212,7 +215,6 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
 }
 
 
-const ENDPOINT_VISITAS = 'https://jsonplaceholder.typicode.com/posts';
 const ETIQUETA_SYNC = 'sync-visitas';
 let sincronizandoPendientesSW = false;
 
