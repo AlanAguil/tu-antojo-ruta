@@ -7,9 +7,12 @@ const CALIDAD_JPEG = 0.7;
 
 let streamActual = null;
 let modoCamaraActual = 'environment'; // 'environment' = trasera | 'user' = frontal
+// Cuenta las solicitudes de cámara: si se apaga o se pide otra mientras una sigue abriendo, la anterior se descarta
+let solicitudCamara = 0;
 
 // Libera el sensor: en móviles no se puede abrir otra cámara mientras una sigue transmitiendo
 function detenerCamaraActiva() {
+  solicitudCamara++;
   if (streamActual) {
     streamActual.getTracks().forEach((track) => {
       track.stop();
@@ -30,6 +33,7 @@ function traducirErrorCamara(error) {
 
 function iniciarCamara(modo, visorVideo) {
   detenerCamaraActiva();
+  const solicitud = solicitudCamara;
 
   if (!('mediaDevices' in navigator) || !navigator.mediaDevices.getUserMedia) {
     return Promise.reject(new Error('Este navegador no soporta el acceso a la cámara.'));
@@ -41,15 +45,25 @@ function iniciarCamara(modo, visorVideo) {
   };
 
   return navigator.mediaDevices.getUserMedia(restricciones)
-    .then((stream) => {
-      streamActual = stream;
-      modoCamaraActual = modo;
-      visorVideo.srcObject = stream;
-      return stream;
-    })
-    .catch((error) => {
-      throw new Error(traducirErrorCamara(error));
-    });
+    .then(
+      (stream) => {
+        if (solicitud !== solicitudCamara) {
+          // Llegó tarde: la cámara se apagó o se pidió otra. Se libera para no dejar el sensor encendido
+          stream.getTracks().forEach((track) => {
+            track.stop();
+          });
+          throw new Error('La cámara se apagó antes de encender.');
+        }
+
+        streamActual = stream;
+        modoCamaraActual = modo;
+        visorVideo.srcObject = stream;
+        return stream;
+      },
+      (error) => {
+        throw new Error(traducirErrorCamara(error));
+      }
+    );
 }
 
 // Invierte trasera / frontal; iniciarCamara() detiene primero los tracks activos

@@ -60,6 +60,7 @@ if ('serviceWorker' in navigator) {
   let tiendasActivas = [];
   let registroVisitaActual = null; // RN-01: evidencia de presencia (GPS o Plan B manual)
   let fotoEvidenciaActual = null;  // RN-05 / RN-06: foto JPEG comprimida en base64
+  let intentoUbicacion = 0;        // Descarta lecturas de GPS que llegan tarde (cambio de tienda o nueva visita)
 
   // Inicio de visita
   const selectTienda = document.getElementById('select-tienda');
@@ -127,6 +128,7 @@ if ('serviceWorker' in navigator) {
   }
 
   function reiniciarUbicacion() {
+    intentoUbicacion++;
     registroVisitaActual = null;
     avisoPermisoGeo.hidden = true;
     resultadoGeo.hidden = true;
@@ -168,9 +170,14 @@ if ('serviceWorker' in navigator) {
 
     avisoPermisoGeo.hidden = true;
     mostrarMensajeGeo('Obteniendo coordenadas...');
+    const intento = intentoUbicacion;
 
     return obtenerUbicacionActual()
       .then((ubicacion) => {
+        if (intento !== intentoUbicacion) {
+          return; // La tienda o la visita cambiaron mientras se esperaba al GPS
+        }
+
         renderizarResultadoUbicacion(ubicacion);
         const geocerca = validarGeocerca(ubicacion, tienda);
 
@@ -182,7 +189,9 @@ if ('serviceWorker' in navigator) {
           return;
         }
 
-        document.getElementById('valor-distancia').textContent = geocerca.distanciaMetros + ' m';
+        document.getElementById('valor-distancia').textContent = Number.isFinite(geocerca.distanciaMetros)
+          ? geocerca.distanciaMetros + ' m'
+          : 'Sin coordenadas registradas de la tienda';
         document.getElementById('valor-geocerca').textContent = geocerca.validacionGeocerca;
 
         registroVisitaActual = {
@@ -203,6 +212,10 @@ if ('serviceWorker' in navigator) {
         }
       })
       .catch((error) => {
+        if (intento !== intentoUbicacion) {
+          return;
+        }
+
         console.warn('[Geo] Fallback activado:', error.message);
         mostrarMensajeGeo(error.message);
 
@@ -222,9 +235,14 @@ if ('serviceWorker' in navigator) {
     }
 
     mostrarMensajeGeo('Consultando el estado del permiso...');
+    const intento = intentoUbicacion;
 
     consultarEstadoPermisoGeo()
       .then((estado) => {
+        if (intento !== intentoUbicacion) {
+          return;
+        }
+
         if (estado === 'granted') {
           // Ya hay permiso: lectura directa
           return procesarUbicacionVisita();
@@ -293,6 +311,15 @@ if ('serviceWorker' in navigator) {
     avisoFotoObligatoria.hidden = !requiereFotoObligatoria(selectEstadoExhibidor.value);
   });
 
+  // Si otra solicitud ya dejó la cámara encendida, un error tardío no debe ocultar el video
+  function mostrarErrorCamara(error) {
+    if (streamActual) {
+      return;
+    }
+    visorVideo.hidden = true;
+    mostrarMensajeCamara(error.message);
+  }
+
   // Cámara, paso 1: solo se muestra el aviso explicativo
   document.getElementById('btn-preparar-camara').addEventListener('click', () => {
     avisoPermisoCamara.hidden = false;
@@ -302,15 +329,13 @@ if ('serviceWorker' in navigator) {
   document.getElementById('btn-confirmar-permiso-camara').addEventListener('click', () => {
     avisoPermisoCamara.hidden = true;
 
-    iniciarCamara(modoCamaraActual, visorVideo)
+    // La tarjeta promete la cámara trasera, así que siempre se enciende primero esa
+    iniciarCamara('environment', visorVideo)
       .then(() => {
         visorVideo.hidden = false;
-        mostrarMensajeCamara(`Cámara activa (${modoCamaraActual === 'environment' ? 'Trasera' : 'Frontal'})`);
+        mostrarMensajeCamara('Cámara activa (Trasera)');
       })
-      .catch((error) => {
-        visorVideo.hidden = true;
-        mostrarMensajeCamara(error.message);
-      });
+      .catch(mostrarErrorCamara);
   });
 
   // Alternar solo con la cámara encendida, para no saltarse el pre-permiso
@@ -324,10 +349,7 @@ if ('serviceWorker' in navigator) {
       .then(() => {
         mostrarMensajeCamara(`Cámara activa (${modoCamaraActual === 'environment' ? 'Trasera' : 'Frontal'})`);
       })
-      .catch((error) => {
-        visorVideo.hidden = true;
-        mostrarMensajeCamara(error.message);
-      });
+      .catch(mostrarErrorCamara);
   });
 
   // Apaga la cámara y libera el sensor (track.stop())

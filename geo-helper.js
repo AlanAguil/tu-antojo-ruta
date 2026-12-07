@@ -79,7 +79,8 @@ function calcularDistanciaMetros(lat1, lng1, lat2, lng2) {
 
 // RN-02: compara la ubicación del preventista con latitudRef / longitudRef de la tienda
 function validarGeocerca(ubicacion, tienda) {
-  if (ubicacion.precisionMetros > PRECISION_MAXIMA_METROS) {
+  // Se pregunta "¿cumple?" y no "¿falla?": si el dato falta (NaN) la lectura no se acepta
+  if (!(ubicacion.precisionMetros <= PRECISION_MAXIMA_METROS)) {
     // Lectura imprecisa: no sirve como evidencia, se trata como falla de GPS (Plan B, RN-01)
     return { precisionSuficiente: false, distanciaMetros: null, validacionGeocerca: null };
   }
@@ -92,6 +93,7 @@ function validarGeocerca(ubicacion, tienda) {
   return {
     precisionSuficiente: true,
     distanciaMetros: distanciaMetros,
-    validacionGeocerca: distanciaMetros > RADIO_GEOCERCA_METROS ? 'fuera_rango' : 'en_sitio'
+    // Si la tienda no trae coordenadas la distancia es NaN y la visita queda fuera_rango (exige motivo)
+    validacionGeocerca: distanciaMetros <= RADIO_GEOCERCA_METROS ? 'en_sitio' : 'fuera_rango'
   };
 }
