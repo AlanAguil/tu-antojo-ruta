@@ -82,3 +82,67 @@ main {
 [hidden] {
   display: none !important;
 }
+
+/* Modulo 3 parte 2: Inicio de visita y Anaquel (estilos limitados a sus secciones) */
+#vista-inicio-visita,
+#vista-anaquel,
+#vista-inicio-visita .card,
+#vista-anaquel .card {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 12px;
+  margin: 12px 0;
+}
+
+#vista-inicio-visita h2,
+#vista-inicio-visita h3,
+#vista-anaquel h2,
+#vista-anaquel h3 {
+  margin-top: 0;
+}
+
+#vista-inicio-visita .aviso,
+#vista-anaquel .aviso {
+  background: #fff3cd;
+}
+
+#vista-inicio-visita label,
+#vista-anaquel label {
+  display: block;
+  margin-top: 8px;
+}
+
+#vista-inicio-visita select,
+#vista-inicio-visita input[type="text"],
+#vista-inicio-visita button,
+#vista-anaquel select,
+#vista-anaquel textarea,
+#vista-anaquel button {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  font-size: 1rem;
+}
+
+#video-camara,
+#foto-evidencia {
+  width: 100%;
+  margin-top: 8px;
+}
+
+#badge-precision {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #eee;
+}
+
+#badge-precision.precision-alta {
+  background: #d4edda;
+}
+
+#badge-precision.precision-aproximada {
+  background: #fff3cd;
+}
