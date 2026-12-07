@@ -103,6 +103,8 @@ if ('serviceWorker' in navigator) {
       .then((tiendas) => {
         tiendasActivas = tiendas.filter((tienda) => tienda.activo === true);
 
+        // Rebuilding the options clears the selection, so it is restored below
+        const previousSelection = selectTienda.value;
         selectTienda.length = 1;
         selectTienda.options[0].textContent = tiendasActivas.length === 0
           ? 'Sin tiendas en el catálogo local'
@@ -114,6 +116,8 @@ if ('serviceWorker' in navigator) {
           opcion.textContent = tienda.nombreTienda;
           selectTienda.appendChild(opcion);
         });
+
+        selectTienda.value = buscarTiendaActiva(previousSelection) ? previousSelection : '';
       })
       .catch((error) => {
         console.error('[Modulo 3] No se pudo leer el catálogo de tiendas:', error);
@@ -737,8 +741,8 @@ if (navigator.onLine && !soportaBackgroundSync()) {
         tiendas = catalogos[0];
         productos = catalogos[1];
         llenarProductos();
-        renderizarPedido();
-        return cargarTiendasModulo3(); // El selector de tiendas es del Módulo 3
+        // The store selector belongs to Module 3; credit is checked once it is rebuilt
+        return cargarTiendasModulo3().then(renderizarPedido);
       });
   }
 
@@ -759,7 +763,8 @@ if (navigator.onLine && !soportaBackgroundSync()) {
 
   function revisarCredito(total) {
     const tienda = buscarTienda(selectTienda.value);
-    const permitido = !tienda || creditoPermitido(total, tienda);
+    // Credit stays blocked until there is a store whose limit can be checked
+    const permitido = creditoPermitido(total, tienda);
 
     selectMetodoPago.querySelector('option[value="credito"]').disabled = !permitido;
     if (!permitido && selectMetodoPago.value === 'credito') {
@@ -768,9 +773,11 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     avisoCredito.hidden = permitido;
 
     if (!permitido) {
-      avisoCredito.textContent = 'Crédito bloqueado: el total ' + formatoMoneda(total) +
-        ' excede el límite de ' + formatoMoneda(Number(tienda.limiteCredito || 0)) +
-        '. Cambia a contado o reduce partidas.';
+      avisoCredito.textContent = tienda
+        ? 'Crédito bloqueado: el total ' + formatoMoneda(total) +
+          ' excede el límite de ' + formatoMoneda(Number(tienda.limiteCredito || 0)) +
+          '. Cambia a contado o reduce partidas.'
+        : 'Selecciona una tienda para habilitar el pago a crédito.';
     }
   }
 
