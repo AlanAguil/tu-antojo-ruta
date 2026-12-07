@@ -56,7 +56,7 @@ Responsable: Laura Lizet Pérez Bosques
 | `display` | `standalone` |
 | `orientation` | `portrait` |
 | `theme_color` / `background_color` | `#c0392b` / `#ffffff` |
-| `icons` | PNG 192x192 (`any maskable`) y 512x512 |
+| `icons` | PNG 192x192 (`any`) y 512x512 |
 
 ### Instalación (`app.js`)
 
@@ -71,7 +71,7 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v1` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `app-shell-v3` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
 | `catalogos-v1` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
 | `catalogos-v1` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
 | `imagenes-v1` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
