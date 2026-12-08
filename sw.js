@@ -77,8 +77,8 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Historial Network First
-    if (url.pathname.includes('/api/historial')) {
+    // Historial de visitas Network First (solo GET; los POST pasan directo a la red)
+    if (url.pathname.includes('/api/visitas')) {
         event.respondWith(networkFirstEvolucionado(event.request, CACHE_HISTORIAL, TTL_HISTORIAL));
         return;
     }
@@ -209,7 +209,10 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
                             error: true,
                             mensaje: "La conexión falló y los datos locales han expirado o no existen."
                         }),
-                        { headers: { 'Content-Type': 'application/json' } }
+                        {
+                            status: 503,
+                            headers: { 'Content-Type': 'application/json' }
+                        }
                     );
                 });
         });
