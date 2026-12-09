@@ -116,12 +116,16 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
 - Cada función abre la base con `abrirDB()` y envuelve su transacción en un `new Promise()`.
 - Las escrituras se resuelven en `tx.oncomplete` (la promesa solo se cumple cuando los datos ya
   quedaron escritos) y las lecturas en `req.onsuccess`. Los errores se rechazan en `tx.onerror` / `req.onerror`.
+- `rechazarAlAbortar()` agrega `tx.onabort` a cada escritura. Un aborto (por ejemplo, cuota de
+  almacenamiento llena) no dispara `onerror`; sin este manejador la promesa nunca terminaría.
+- `onversionchange` cierra la conexión si otra pestaña o el SW abren una versión nueva de la base,
+  y `onblocked` rechaza la apertura en lugar de quedarse esperando.
 
 | Store | keyPath | Índices | Contenido |
 |---|---|---|---|
 | `catalogos` | `[tipo, id]` | `por_tipo` | Establecimientos (`id = idTienda`) y productos (`id = sku`) para trabajar sin red |
 | `outbox_visitas` | `folioLocal` | `por_estatusSync` | Visitas completas (pedido, observación de anaquel, registro de visita) con su `estatusSync` |
-| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado: pendiente, sincronizado, error, purga_sincronizados |
+| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado (pendiente, sincronizado, error, purga_sincronizados) y de cada visita cerrada (`visita_completada`, Módulo 4) |
 
 ### Estados de una visita (`estatusSync`)
 
@@ -159,9 +163,11 @@ El campo se llama `estatusSync`, como en la entidad `RegistroVisita` del documen
 | `registrarVisitaSincronizada(visita)` | visita | Guarda como `sincronizado` (POST exitoso) |
 | `obtenerVisitas(estado?)` | arreglo | Visitas de la bandeja; sin estado regresa todas |
 | `obtenerPendientes()` | arreglo | Visitas en `pendiente` y `error`, para reintentar el envío |
-| `marcarSincronizada(folio)` | `true` | Tras un envío exitoso (usa `actualizarEstadoRegistro`) |
+| `marcarSincronizada(folio, respuestaServidor)` | `true` | Tras un envío exitoso; guarda la respuesta del servidor |
 | `marcarError(folio, mensaje)` | `true` | Tras un envío fallido; el mensaje queda en la bitácora |
 | `purgarSincronizados()` | número eliminado | Botón "Purgar Historial Sincronizado" |
+| `registrarEvento(folio, evento, detalle)` | `true` | Anota en `bitacora_local` un evento de otro módulo |
+| `obtenerBitacora()` | arreglo | Todos los eventos de la bitácora (panel del Módulo 4) |
 
 ### Ejemplo
 
