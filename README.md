@@ -6,13 +6,13 @@ Asignatura: Desarrollo de Aplicaciones Web Progresivas (PWA)
 
 ## Equipo y módulos
 
-| Módulo | Responsable | Archivos principales |
-|---|---|---|
-| 1 – Arquitectura Base, Cache API e Instalabilidad | Laura Lizet Pérez Bosques | `index.html`, `manifest.json`, `sw.js`, `app.js`, `styles.css`, `icons/` |
-| 2 – Motor de Persistencia (IndexedDB + Outbox) | Ximena Pulido Gutiérrez | `db-helper.js` |
-| 3 (parte 1) – Background Sync API | Alan Yahir Canchola Aguilar | `sw.js` (evento `sync`), `app.js` |
-| 3 (parte 2) – Cámara y GPS | Axel Solano Castillo | `camera-helper.js`, `geo-helper.js` |
-| 4 – Lógica de Negocio y Panel de Supervisión | Angel Gustavo Ortuño Rogel | `app.js` |
+| Módulo | Responsable | Usuario en GitHub | Archivos principales |
+|---|---|---|---|
+| 1 – Arquitectura Base, Cache API e Instalabilidad | Laura Lizet Pérez Bosques | `Laurapb0` | `index.html`, `manifest.json`, `sw.js`, `app.js`, `styles.css`, `icons/` |
+| 2 – Motor de Persistencia (IndexedDB + Outbox) | Ximena Pulido Gutiérrez | `XimenaPulido` | `db-helper.js` |
+| 3 (parte 1) – Background Sync API | Alan Yahir Canchola Aguilar | `AlanAguil` | `sw.js` (eventos `sync` y `message`), `app.js` |
+| 3 (parte 2) – Cámara y GPS | Axel Solano Castillo | `theisoluck` | `camera-helper.js`, `geo-helper.js` |
+| 4 – Lógica de Negocio y Panel de Supervisión | Angel Gustavo Ortuño Rogel | `AngelGUst` | `reglas-negocio.js`, `app.js` |
 
 ## Restricciones del proyecto
 
@@ -188,6 +188,13 @@ DBHelper.encolarVisita({
   como `sincronizado`. Si falla, se guarda como `pendiente` y se registra la etiqueta `sync-visitas`.
 - **Evento `sync` (`sw.js`):** procesa los pendientes con la pestaña cerrada y avisa a la página con
   `postMessage` (`OUTBOX_SINCRONIZADO`). Un indicador evita dos barridos a la vez.
+- **`postMessage` en los dos sentidos:** el botón "Sincronizar ahora" manda `SINCRONIZAR_AHORA` de la
+  página al SW; el SW hace el barrido y responde con `OUTBOX_SINCRONIZADO`. Sin `SyncManager` el botón
+  usa el respaldo de la página, así solo un contexto envía en cada navegador.
+- **Reintento del `sync`:** Chrome deja de reintentar una etiqueta después de varios fallos. Al abrir la
+  app y al volver la red, si quedan pendientes se registra `sync-visitas` otra vez.
+- **Error contra envío:** solo un fallo del `POST` marca la visita como `error`. Si el servidor la recibió
+  pero no se pudo marcar en IndexedDB, sigue pendiente y el servidor ignora el folio repetido.
 - **Respaldo sin `SyncManager` (Safari/iOS):** el evento `online` ejecuta `sincronizarPendientesFallback()`.
   Una visita sincronizada ya no cambia (RN-07) y el servidor ignora folios repetidos, así que no hay envíos duplicados.
 - **GPS (`geo-helper.js`):** pre-permiso antes del cuadro nativo, geocerca con Haversine (RN-02) y Plan B manual (RN-01).

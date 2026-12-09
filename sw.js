@@ -254,16 +254,24 @@ function enviarYMarcarVisitaSW(visita) {
             }
             return respuesta.json();
         })
-        .then((respuestaServidor) => {
-            return DBHelper.marcarSincronizada(visita.folioLocal, respuestaServidor)
-                .then(() => true);
-        })
-        .catch((error) => {
-            console.warn('[SW-Sync] Falló el envío de', visita.folioLocal, error.message);
+        .then(
+            (respuestaServidor) => {
+                return DBHelper.marcarSincronizada(visita.folioLocal, respuestaServidor)
+                    .then(() => true);
+            },
+            // Solo los fallos del envío marcan 'error'; una visita que el servidor ya recibió no
+            (error) => {
+                console.warn('[SW-Sync] Falló el envío de', visita.folioLocal, error.message);
 
-            return DBHelper.marcarError(visita.folioLocal, error.message)
-                .then(() => false)
-                .catch(() => false);
+                return DBHelper.marcarError(visita.folioLocal, error.message)
+                    .then(() => false)
+                    .catch(() => false);
+            }
+        )
+        .catch((error) => {
+            // El POST llegó pero no se pudo marcar: sigue pendiente y el servidor ignora el folio repetido
+            console.warn('[SW-Sync] No se pudo marcar', visita.folioLocal, error.message);
+            return false;
         });
 }
 
@@ -308,6 +316,17 @@ self.addEventListener('sync', (event) => {
                             }
                         });
                 })
+        );
+    }
+});
+
+// Página -> SW: el botón "Sincronizar ahora" pide un barrido con postMessage
+self.addEventListener('message', (event) => {
+    if (event.data && event.data.tipo === 'SINCRONIZAR_AHORA') {
+        console.log('[SW-Sync] La página pidió sincronizar ahora.');
+        event.waitUntil(
+            sincronizarPendientesSW()
+                .then(notificarClientesActualizacion)
         );
     }
 });

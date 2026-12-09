@@ -451,6 +451,7 @@ const badgeRed = document.getElementById('badge-red');
 const mensajeSync = document.getElementById('mensaje-sync');
 const listaOutbox = document.getElementById('lista-outbox');
 const btnPurgar = document.getElementById('btn-purgar');
+const btnSincronizar = document.getElementById('btn-sincronizar');
 let sincronizandoPendientesUI = false;
 
 function soportaBackgroundSync() {
@@ -554,14 +555,53 @@ function enviarVisita(visita) {
 
 function enviarYMarcarVisita(visita) {
   return enviarVisitaAlServidor(visita)
-    .then((respuestaServidor) => {
-      return DBHelper.marcarSincronizada(visita.folioLocal, respuestaServidor);
+    .then(
+      (respuestaServidor) => {
+        return DBHelper.marcarSincronizada(visita.folioLocal, respuestaServidor);
+      },
+      // Solo los fallos del envío marcan 'error'; una visita que el servidor ya recibió no
+      (error) => {
+        console.warn('[Outbox] Falló el envío de', visita.folioLocal, error.message);
+
+        return DBHelper.marcarError(visita.folioLocal, error.message)
+          .catch(() => { });
+      }
+    )
+    .catch((error) => {
+      // El POST llegó pero no se pudo marcar: sigue pendiente y el servidor ignora el folio repetido
+      console.warn('[Outbox] No se pudo marcar', visita.folioLocal, error.message);
+    });
+}
+
+// Chrome deja de reintentar un sync que falló varias veces; si quedan pendientes se registra otra vez
+function reintentarSyncSiHayPendientes() {
+  return DBHelper.obtenerPendientes()
+    .then((pendientes) => {
+      if (pendientes.length > 0) {
+        return registrarSyncVisitas();
+      }
     })
     .catch((error) => {
-      console.warn('[Outbox] Falló el envío de', visita.folioLocal, error.message);
+      console.warn('[Outbox] No se pudo volver a registrar el sync:', error);
+    });
+}
 
-      return DBHelper.marcarError(visita.folioLocal, error.message)
-        .catch(() => { });
+// Página -> SW con postMessage. Sin SyncManager (Safari/iOS) se usa el respaldo de la página,
+// así solo un contexto hace el barrido en cada navegador
+function solicitarSincronizacion() {
+  if (!navigator.onLine) {
+    mensajeSync.textContent = 'Sin conexión: las visitas se enviarán cuando vuelva la red.';
+    return Promise.resolve();
+  }
+
+  if (!soportaBackgroundSync()) {
+    return sincronizarPendientesFallback();
+  }
+
+  mensajeSync.textContent = 'Sincronizando...';
+  return navigator.serviceWorker.ready
+    .then((registro) => {
+      registro.active.postMessage({ tipo: 'SINCRONIZAR_AHORA' });
     });
 }
 
@@ -625,8 +665,8 @@ function sincronizarCatalogos() {
       ]);
     })
     .then(() => {
+      // El Módulo 4 vuelve a pintar tiendas y productos con mostrarCatalogos()
       console.log('[Catálogos] Catálogos guardados en IndexedDB.');
-      return window.cargarTiendasModulo3();
     })
     .catch((error) => {
       console.warn('[Catálogos] No se pudieron actualizar, se usa lo guardado:', error.message);
@@ -640,10 +680,19 @@ window.addEventListener('online', () => {
   if (!soportaBackgroundSync()) {
     console.log('[Outbox] Navegador sin SyncManager. Ejecutando respaldo por evento online...');
     sincronizarPendientesFallback();
+  } else {
+    reintentarSyncSiHayPendientes();
   }
 });
 
 window.addEventListener('offline', actualizarIndicadorRed);
+
+btnSincronizar.addEventListener('click', () => {
+  solicitarSincronizacion()
+    .catch((error) => {
+      console.error('[Outbox] No se pudo pedir la sincronización:', error);
+    });
+});
 
 btnPurgar.addEventListener('click', () => {
   DBHelper.purgarSincronizados()
@@ -661,6 +710,8 @@ renderizarBandeja();
 
 if (navigator.onLine && !soportaBackgroundSync()) {
   sincronizarPendientesFallback();
+} else if (navigator.onLine) {
+  reintentarSyncSiHayPendientes();
 }
 
 // ===== Modulo 4: Pedido, cierre de visita y panel de supervision =====
