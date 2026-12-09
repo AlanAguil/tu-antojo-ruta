@@ -113,7 +113,10 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
 - Nombre: `tuantojo-ruta-db` · Versión: `2`
 - El esquema se crea en `onupgradeneeded`. Al pasar de la versión 1 a la 2 se recrea `outbox_visitas`,
   porque el campo de sincronización cambió de `estado` a `estatusSync`.
-- Cada función abre la base con `abrirDB()` y envuelve su transacción en un `new Promise()`.
+- Cada función obtiene la base con `abrirDB()` y envuelve su transacción en un `new Promise()`.
+  `abrirDB()` guarda la promesa de la conexión (`conexionDB`) y todas las operaciones la reutilizan;
+  si la conexión se cierra (`onversionchange`, `onclose`) o falla al abrir, se olvida y la siguiente
+  operación abre una nueva.
 - Las escrituras se resuelven en `tx.oncomplete` (la promesa solo se cumple cuando los datos ya
   quedaron escritos) y las lecturas en `req.onsuccess`. Los errores se rechazan en `tx.onerror` / `req.onerror`.
 - `rechazarAlAbortar()` agrega `tx.onabort` a cada escritura. Un aborto (por ejemplo, cuota de
@@ -125,25 +128,33 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
 |---|---|---|---|
 | `catalogos` | `[tipo, id]` | `por_tipo` | Establecimientos (`id = idTienda`) y productos (`id = sku`) para trabajar sin red |
 | `outbox_visitas` | `folioLocal` | `por_estatusSync` | Visitas completas (pedido, observación de anaquel, registro de visita) con su `estatusSync` |
-| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado (pendiente, sincronizado, error, purga_sincronizados) y de cada visita cerrada (`visita_completada`, Módulo 4) |
+| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado (pendiente, sincronizado, error, rechazado, purga_sincronizados) y de cada visita cerrada (`visita_completada`, Módulo 4) |
 
 ### Estados de una visita (`estatusSync`)
 
 El campo se llama `estatusSync`, como en la entidad `RegistroVisita` del documento. Además de
-`pendiente` y `sincronizado`, admite `error`, que el alcance del Módulo 2 exige manejar.
+`pendiente` y `sincronizado`, admite `error`, que el alcance del Módulo 2 exige manejar, y
+`rechazado`, para las visitas que el servidor no acepta (respuesta 4xx).
 
 ```
            encolarVisita()                marcarSincronizada()
  (nueva) ─────────────────► pendiente ─────────────────────────► sincronizado
-                              │                                       ▲
-               marcarError()  │                                       │
-                              ▼                                       │
-                             error ───────────────────────────────────┘
+                              │   │                                   ▲
+               marcarError()  │   │ marcarRechazada()                 │
+                              ▼   ▼                                   │
+                          error   rechazado (ya no se reintenta)      │
+                            └─────────────────────────────────────────┘
                                          marcarSincronizada()
 
  registrarVisitaSincronizada()  → entra directo como sincronizado (POST exitoso con red)
+ registrarVisitaRechazada()     → entra directo como rechazado (el servidor respondió 4xx al cerrar)
  purgarSincronizados()          → única forma de borrar visitas sincronizadas (RN-07)
 ```
+
+- **`error` contra `rechazado`:** `error` es un fallo que puede resolverse solo (sin red, tiempo
+  agotado, error 5xx) y `obtenerPendientes()` lo vuelve a intentar. `rechazado` es una respuesta
+  4xx del servidor: reenviar la misma visita daría el mismo resultado, así que queda en la bandeja
+  como evidencia y no se reintenta.
 
 - **RN-07 (inmutabilidad):** no existe ninguna función para editar o eliminar una visita
   individualmente, y `actualizarEstadoRegistro()` no modifica una visita cuyo `estatusSync` ya es `sincronizado`.
@@ -161,10 +172,12 @@ El campo se llama `estatusSync`, como en la entidad `RegistroVisita` del documen
 | `generarFolio()` | texto | Folio local único para una visita |
 | `encolarVisita(visita)` | visita | Guarda como `pendiente` (sin red) |
 | `registrarVisitaSincronizada(visita)` | visita | Guarda como `sincronizado` (POST exitoso) |
+| `registrarVisitaRechazada(visita)` | visita | Guarda como `rechazado` (el servidor respondió 4xx) |
 | `obtenerVisitas(estado?)` | arreglo | Visitas de la bandeja; sin estado regresa todas |
 | `obtenerPendientes()` | arreglo | Visitas en `pendiente` y `error`, para reintentar el envío |
 | `marcarSincronizada(folio, respuestaServidor)` | `true` | Tras un envío exitoso; guarda la respuesta del servidor |
 | `marcarError(folio, mensaje)` | `true` | Tras un envío fallido; el mensaje queda en la bitácora |
+| `marcarRechazada(folio, mensaje)` | `true` | Tras una respuesta 4xx; deja de reintentarse |
 | `purgarSincronizados()` | número eliminado | Botón "Purgar Historial Sincronizado" |
 | `registrarEvento(folio, evento, detalle)` | `true` | Anota en `bitacora_local` un evento de otro módulo |
 | `obtenerBitacora()` | arreglo | Todos los eventos de la bitácora (panel del Módulo 4) |

@@ -10,7 +10,9 @@ const STORE_BITACORA = 'bitacora_local';
 const ESTADOS = {
   PENDIENTE: 'pendiente',
   SINCRONIZADO: 'sincronizado',
-  ERROR: 'error'
+  ERROR: 'error',
+  // El servidor respondió 4xx: reenviarla daría el mismo resultado, así que ya no se reintenta
+  RECHAZADO: 'rechazado'
 };
 
 // Campo que identifica a cada elemento según el tipo de catálogo
@@ -19,8 +21,15 @@ const ID_CATALOGO = {
   productos: 'sku'
 };
 
+// Promesa de la conexión abierta: todas las operaciones comparten una sola conexión
+let conexionDB = null;
+
 function abrirDB() {
-  return new Promise((resolve, reject) => {
+  if (conexionDB) {
+    return conexionDB;
+  }
+
+  conexionDB = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
     // Se ejecuta solo si la BD es nueva o sube de versión
@@ -50,13 +59,29 @@ function abrirDB() {
 
     request.onsuccess = (event) => {
       const db = event.target.result;
-      // Si otra pestaña o el SW suben la versión, se cierra esta conexión para no bloquearla
-      db.onversionchange = () => db.close();
+      // Si otra pestaña o el SW suben la versión, se cierra esta conexión para no bloquearla;
+      // la siguiente operación abre una nueva
+      db.onversionchange = () => {
+        db.close();
+        conexionDB = null;
+      };
+      // El navegador puede cerrar la conexión por su cuenta (por ejemplo, al borrar los datos del sitio)
+      db.onclose = () => {
+        conexionDB = null;
+      };
       resolve(db);
     };
-    request.onerror = (event) => reject(event.target.error);
-    request.onblocked = () => reject(new Error('La base de datos está abierta con una versión anterior. Cierra las otras pestañas.'));
+    request.onerror = (event) => {
+      conexionDB = null;
+      reject(event.target.error);
+    };
+    request.onblocked = () => {
+      conexionDB = null;
+      reject(new Error('La base de datos está abierta con una versión anterior. Cierra las otras pestañas.'));
+    };
   });
+
+  return conexionDB;
 }
 
 // Un abort (por ejemplo, cuota de almacenamiento llena) no dispara onerror, por eso se maneja aparte
@@ -171,6 +196,11 @@ function registrarVisitaSincronizada(visita) {
   return guardarRegistro(visita, ESTADOS.SINCRONIZADO);
 }
 
+// El servidor la rechazó al cerrarla: se conserva como evidencia, pero no entra a la cola
+function registrarVisitaRechazada(visita) {
+  return guardarRegistro(visita, ESTADOS.RECHAZADO);
+}
+
 // Sin estado regresa todas las visitas
 function obtenerTodosLosRegistros(estado) {
   return abrirDB().then((db) => {
@@ -185,7 +215,7 @@ function obtenerTodosLosRegistros(estado) {
   });
 }
 
-// Incluye las visitas en 'error' para reintentarlas
+// Incluye las visitas en 'error' para reintentarlas; las 'rechazado' no se reintentan
 function obtenerPendientes() {
   return Promise.all([
     obtenerTodosLosRegistros(ESTADOS.PENDIENTE),
@@ -240,6 +270,10 @@ function marcarSincronizada(folioLocal, respuestaServidor) {
 
 function marcarError(folioLocal, mensaje) {
   return actualizarEstadoRegistro(folioLocal, ESTADOS.ERROR, mensaje);
+}
+
+function marcarRechazada(folioLocal, mensaje) {
+  return actualizarEstadoRegistro(folioLocal, ESTADOS.RECHAZADO, mensaje);
 }
 
 // RN-07: única forma de quitar de la bandeja las visitas sincronizadas
@@ -306,10 +340,12 @@ const DBHelper = {
   generarFolio: generarFolio,
   encolarVisita: encolarVisita,
   registrarVisitaSincronizada: registrarVisitaSincronizada,
+  registrarVisitaRechazada: registrarVisitaRechazada,
   obtenerVisitas: obtenerTodosLosRegistros,
   obtenerPendientes: obtenerPendientes,
   marcarSincronizada: marcarSincronizada,
   marcarError: marcarError,
+  marcarRechazada: marcarRechazada,
   purgarSincronizados: purgarSincronizados,
 
   registrarEvento: registrarEvento,
