@@ -1,4 +1,5 @@
 {
+  "id": "./",
   "name": "TuAntojo Ruta",
   "short_name": "TuAntojo",
   "description": "Preventa, logística y auditoría de punto de venta offline.",
@@ -18,7 +19,24 @@
     {
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./screenshots/movil.png",
+      "sizes": "500x1082",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Inicio de visita en el teléfono"
+    },
+    {
+      "src": "./screenshots/escritorio.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Vista en computadora"
     }
   ]
 }

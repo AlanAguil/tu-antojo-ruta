@@ -1,3 +1,6 @@
+// reglas-negocio.js - Módulo 4: precios por volumen (RN-03), crédito (RN-04), pedido mínimo e indicadores
+// Funciones puras: no tocan el DOM ni IndexedDB
+
 const PEDIDO_MINIMO = 200;
 
 function redondear(monto) {
@@ -23,7 +26,7 @@ function calcularPedido(carrito, productos) {
             throw new Error(`Producto con SKU ${sku} no encontrado`);
         }
         return calcularPartida(producto, carrito[sku]);
-    })
+    });
 
     const total = items.reduce((suma, item) => suma + item.subtotal, 0);
 
@@ -32,11 +35,11 @@ function calcularPedido(carrito, productos) {
 
 function validarCantidad(producto, cantidad) {
     if (!Number.isInteger(cantidad) || cantidad <= 0) {
-        return 'la cantidad debe ser un numero entero mayor a 0';
+        return 'La cantidad debe ser un número entero mayor a 0.';
     }
 
     if (cantidad > producto.stockDisponible) {
-        return `la cantidad máxima disponible es ${producto.stockDisponible}`;
+        return `La cantidad máxima disponible es ${producto.stockDisponible}.`;
     }
 
     return null;
@@ -57,7 +60,7 @@ function validarPedido(pedido, tienda) {
         errores.push(`El pedido mínimo es de $${PEDIDO_MINIMO}`);
     }
 
-    if (pedido.metodoPago == 'credito' && !creditoPermitido(pedido.totalPedido, tienda)) {
+    if (pedido.metodoPago === 'credito' && !creditoPermitido(pedido.totalPedido, tienda)) {
         errores.push('Crédito no permitido para este pedido');
     }
 
@@ -81,7 +84,7 @@ function calcularIndicadores(visitas) {
         fueraRango: 0,
         manual: 0,
         anaquelCritico: 0,
-         mantenimiento: 0,
+        mantenimiento: 0,
         productos: {}
     };
 
@@ -111,13 +114,12 @@ function calcularIndicadores(visitas) {
         });
     });
 
+    indicadores.montoTotal = redondear(indicadores.montoTotal);
+    indicadores.montoContado = redondear(indicadores.montoContado);
+    indicadores.montoCredito = redondear(indicadores.montoCredito);
+    if (indicadores.pedidos > 0) {
+        indicadores.ticketPromedio = redondear(indicadores.montoTotal / indicadores.pedidos);
+    }
 
-indicadores.montoTotal = redondear(indicadores.montoTotal);
-indicadores.montoContado = redondear(indicadores.montoContado);
-indicadores.montoCredito = redondear(indicadores.montoCredito);
-if (indicadores.pedidos > 0) {
-    indicadores.ticketPromedio = redondear(indicadores.montoTotal / indicadores.pedidos);
-}
-
-return indicadores;
+    return indicadores;
 }
