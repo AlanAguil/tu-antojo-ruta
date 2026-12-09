@@ -561,7 +561,7 @@ function enviarYMarcarVisita(visita) {
       console.warn('[Outbox] Falló el envío de', visita.folioLocal, error.message);
 
       return DBHelper.marcarError(visita.folioLocal, error.message)
-        .catch(() => {});
+        .catch(() => { });
     });
 }
 
@@ -728,19 +728,30 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     });
   }
 
-  function cargarCatalogos() {
-    // Con red se descarga primero el catálogo de la API; sin red se usa lo guardado
-    const descarga = navigator.onLine ? sincronizarCatalogos() : Promise.resolve();
-
-    return descarga
-      .then(() => Promise.all([
-        DBHelper.obtenerCatalogo('establecimientos'),
-        DBHelper.obtenerCatalogo('productos')
-      ]))
+  function mostrarCatalogos() {
+    return Promise.all([
+      DBHelper.obtenerCatalogo('establecimientos'),
+      DBHelper.obtenerCatalogo('productos')
+    ])
       .then((catalogos) => {
         tiendas = catalogos[0];
         productos = catalogos[1];
         llenarProductos();
+        return cargarTiendasModulo3();
+      })
+      .then(renderizarPedido);
+  }
+
+  function cargarCatalogos() {
+    return mostrarCatalogos()
+      .then(() => {
+        if (navigator.onLine) {
+          sincronizarCatalogos()
+            .then(mostrarCatalogos)
+            .catch((error) => {
+              console.warn('[Modulo 4] No se pudo refrescar el catálogo:', error);
+            });
+        }
         // The store selector belongs to Module 3; credit is checked once it is rebuilt
         return cargarTiendasModulo3().then(renderizarPedido);
       });
