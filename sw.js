@@ -221,6 +221,16 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
 const ETIQUETA_SYNC = 'sync-visitas';
 let sincronizandoPendientesSW = false;
 
+// Un envío colgado no debe dejar el evento sync abierto indefinidamente
+const TIEMPO_LIMITE_POST_MS = 10000;
+
+// Resultado de cada visita en el barrido
+const RESULTADO_ENVIO = {
+    ENVIADA: 'enviada',
+    FALLIDA: 'fallida',     // Se reintenta: sin red, tiempo agotado o error 5xx
+    RECHAZADA: 'rechazada'  // 4xx: el servidor no la acepta, ya no se reintenta
+};
+
 function notificarClientesActualizacion(resultado) {
     return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         .then((clientes) => {
@@ -229,13 +239,22 @@ function notificarClientesActualizacion(resultado) {
                     tipo: 'OUTBOX_SINCRONIZADO',
                     enviadas: resultado.enviadas,
                     fallidas: resultado.fallidas,
+                    rechazadas: resultado.rechazadas,
                     timestamp: Date.now()
                 });
             });
         });
 }
 
+// Igual que esRechazoDelServidor() de app.js: 408 y 429 sí se pueden reintentar
+function esRechazoDelServidorSW(error) {
+    return error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
+
 function enviarYMarcarVisitaSW(visita) {
+    const controlador = new AbortController();
+    const temporizador = setTimeout(() => controlador.abort(), TIEMPO_LIMITE_POST_MS);
+
     return fetch(ENDPOINT_VISITAS, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -246,39 +265,60 @@ function enviarYMarcarVisitaSW(visita) {
             pedido: visita.pedido || null,
             observacionAnaquel: visita.observacionAnaquel || null,
             registroVisita: visita.registroVisita || null
-        })
+        }),
+        signal: controlador.signal
     })
         .then((respuesta) => {
+            // 409: el servidor ya tenía ese folio (un envío anterior sí llegó)
+            if (respuesta.status === 409) {
+                return { duplicado: true };
+            }
             if (!respuesta.ok) {
-                throw new Error(`Error HTTP ${respuesta.status} al enviar la visita ${visita.folioLocal}`);
+                const error = new Error(`Error HTTP ${respuesta.status} al enviar la visita ${visita.folioLocal}`);
+                error.status = respuesta.status;
+                throw error;
             }
             return respuesta.json();
         })
+        .finally(() => clearTimeout(temporizador))
         .then(
             (respuestaServidor) => {
                 return DBHelper.marcarSincronizada(visita.folioLocal, respuestaServidor)
-                    .then(() => true);
+                    .then(() => RESULTADO_ENVIO.ENVIADA);
             },
-            // Solo los fallos del envío marcan 'error'; una visita que el servidor ya recibió no
+            // Solo los fallos del envío marcan 'error' o 'rechazado'; una visita que el servidor ya recibió no
             (error) => {
-                console.warn('[SW-Sync] Falló el envío de', visita.folioLocal, error.message);
+                const mensaje = error.name === 'AbortError'
+                    ? `El servidor no respondió en ${TIEMPO_LIMITE_POST_MS / 1000} s`
+                    : error.message;
+                console.warn('[SW-Sync] Falló el envío de', visita.folioLocal, mensaje);
 
-                return DBHelper.marcarError(visita.folioLocal, error.message)
-                    .then(() => false)
-                    .catch(() => false);
+                if (esRechazoDelServidorSW(error)) {
+                    return DBHelper.marcarRechazada(visita.folioLocal, mensaje)
+                        .then(() => RESULTADO_ENVIO.RECHAZADA)
+                        .catch(() => RESULTADO_ENVIO.FALLIDA);
+                }
+
+                return DBHelper.marcarError(visita.folioLocal, mensaje)
+                    .then(() => RESULTADO_ENVIO.FALLIDA)
+                    .catch(() => RESULTADO_ENVIO.FALLIDA);
             }
         )
         .catch((error) => {
             // El POST llegó pero no se pudo marcar: sigue pendiente y el servidor ignora el folio repetido
             console.warn('[SW-Sync] No se pudo marcar', visita.folioLocal, error.message);
-            return false;
+            return RESULTADO_ENVIO.FALLIDA;
         });
+}
+
+function contarResultados(resultados, tipo) {
+    return resultados.filter((resultado) => resultado === tipo).length;
 }
 
 function sincronizarPendientesSW() {
     if (sincronizandoPendientesSW) {
         console.log('[SW-Sync] Ya hay una sincronización en curso.');
-        return Promise.resolve({ enviadas: 0, fallidas: 0 });
+        return Promise.resolve({ enviadas: 0, fallidas: 0, rechazadas: 0 });
     }
 
     sincronizandoPendientesSW = true;
@@ -288,13 +328,16 @@ function sincronizarPendientesSW() {
         .then((pendientes) => {
             if (pendientes.length === 0) {
                 console.log('[SW-Sync] Cola limpia. Nada por sincronizar.');
-                return { enviadas: 0, fallidas: 0 };
+                return { enviadas: 0, fallidas: 0, rechazadas: 0 };
             }
 
             return Promise.all(pendientes.map(enviarYMarcarVisitaSW))
                 .then((resultados) => {
-                    const enviadas = resultados.filter((ok) => ok).length;
-                    return { enviadas: enviadas, fallidas: resultados.length - enviadas };
+                    return {
+                        enviadas: contarResultados(resultados, RESULTADO_ENVIO.ENVIADA),
+                        fallidas: contarResultados(resultados, RESULTADO_ENVIO.FALLIDA),
+                        rechazadas: contarResultados(resultados, RESULTADO_ENVIO.RECHAZADA)
+                    };
                 });
         })
         .finally(() => {
@@ -311,6 +354,7 @@ self.addEventListener('sync', (event) => {
                 .then((resultado) => {
                     return notificarClientesActualizacion(resultado)
                         .then(() => {
+                            // Solo las fallidas piden reintento; las rechazadas ya no se reenvían
                             if (resultado.fallidas > 0) {
                                 throw new Error('Quedaron visitas sin enviar');
                             }

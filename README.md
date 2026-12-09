@@ -208,9 +208,17 @@ DBHelper.encolarVisita({
   app y al volver la red, si quedan pendientes se registra `sync-visitas` otra vez.
 - **Error contra envío:** solo un fallo del `POST` marca la visita como `error`. Si el servidor la recibió
   pero no se pudo marcar en IndexedDB, sigue pendiente y el servidor ignora el folio repetido.
+- **Tiempo límite del `POST` (10 s):** con señal débil (barras sin datos) un `fetch` puede tardar
+  minutos. Un `AbortController` lo cancela a los 10 s: al cerrar la visita, se encola como si no
+  hubiera red; en el barrido, la visita queda en `error` y se reintenta.
+- **Rechazos del servidor (4xx):** una respuesta 4xx (salvo 408 y 429) significa que el servidor no
+  acepta la visita y reenviarla daría lo mismo. Se marca `rechazado`, sale de la cola y no hace que el
+  `sync` falle. Un 409 (folio que el servidor ya tenía) cuenta como enviada. El aviso
+  `OUTBOX_SINCRONIZADO` incluye `enviadas`, `fallidas` y `rechazadas`.
 - **Respaldo sin `SyncManager` (Safari/iOS):** el evento `online` ejecuta `sincronizarPendientesFallback()`.
   Una visita sincronizada ya no cambia (RN-07) y el servidor ignora folios repetidos, así que no hay envíos duplicados.
 - **GPS (`geo-helper.js`):** pre-permiso antes del cuadro nativo, geocerca con Haversine (RN-02) y Plan B manual (RN-01).
+  Usa `maximumAge: 0` para que cada visita lleve una lectura nueva y no una guardada de la tienda anterior.
 - **Cámara (`camera-helper.js`):** pre-permiso, `track.stop()` al apagar o alternar, y foto reducida a 800 px en JPEG 0.7 (RN-06).
 
 ## Módulo 4 – Lógica de negocio y panel de supervisión

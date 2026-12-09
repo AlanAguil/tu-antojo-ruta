@@ -497,18 +497,45 @@ function armarCuerpoVisita(visita) {
   };
 }
 
+// Con señal débil (barras sin datos) un fetch puede tardar minutos; pasado este tiempo se cancela
+// y la visita se encola como si no hubiera red
+const TIEMPO_LIMITE_POST_MS = 10000;
+
 function enviarVisitaAlServidor(visita) {
+  const controlador = new AbortController();
+  const temporizador = setTimeout(() => controlador.abort(), TIEMPO_LIMITE_POST_MS);
+
   return fetch(ENDPOINT_VISITAS, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(armarCuerpoVisita(visita))
+    body: JSON.stringify(armarCuerpoVisita(visita)),
+    signal: controlador.signal
   })
     .then((respuesta) => {
+      // 409: el servidor ya tenía ese folio (un envío anterior sí llegó)
+      if (respuesta.status === 409) {
+        return { duplicado: true };
+      }
       if (!respuesta.ok) {
-        throw new Error(`Error HTTP ${respuesta.status} al enviar la visita ${visita.folioLocal}`);
+        const error = new Error(`Error HTTP ${respuesta.status} al enviar la visita ${visita.folioLocal}`);
+        error.status = respuesta.status;
+        throw error;
       }
       return respuesta.json();
-    });
+    })
+    .catch((error) => {
+      if (error.name === 'AbortError') {
+        throw new Error(`El servidor no respondió en ${TIEMPO_LIMITE_POST_MS / 1000} s`);
+      }
+      throw error;
+    })
+    .finally(() => clearTimeout(temporizador));
+}
+
+// 4xx: el servidor recibió la visita y no la acepta; reenviarla daría lo mismo.
+// 408 (tiempo agotado) y 429 (demasiadas peticiones) sí se pueden reintentar
+function esRechazoDelServidor(error) {
+  return error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
 }
 
 function registrarSyncVisitas() {
@@ -534,8 +561,15 @@ function enviarVisita(visita) {
         visitaConFolio.respuestaServidor = respuestaServidor;
         return DBHelper.registrarVisitaSincronizada(visitaConFolio);
       },
-      () => {
-        console.warn('[Outbox] Sin conexión. Encolando en IndexedDB...');
+      (error) => {
+        if (esRechazoDelServidor(error)) {
+          // Se guarda como evidencia, fuera de la cola de reintentos
+          console.warn('[Outbox] El servidor rechazó la visita:', error.message);
+          visitaConFolio.motivoRechazo = error.message;
+          return DBHelper.registrarVisitaRechazada(visitaConFolio);
+        }
+
+        console.warn('[Outbox] Sin conexión o sin respuesta. Encolando en IndexedDB...', error.message);
 
         return DBHelper.encolarVisita(visitaConFolio)
           .then((registro) => {
@@ -563,7 +597,8 @@ function enviarYMarcarVisita(visita) {
       (error) => {
         console.warn('[Outbox] Falló el envío de', visita.folioLocal, error.message);
 
-        return DBHelper.marcarError(visita.folioLocal, error.message)
+        const marcar = esRechazoDelServidor(error) ? DBHelper.marcarRechazada : DBHelper.marcarError;
+        return marcar(visita.folioLocal, error.message)
           .catch(() => { });
       }
     )
@@ -636,7 +671,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (event) => {
     if (event.data && event.data.tipo === 'OUTBOX_SINCRONIZADO') {
       console.log('[UI] Confirmación recibida del Service Worker. Actualizando bandeja...');
-      mensajeSync.textContent = `Sincronización en segundo plano: ${event.data.enviadas} enviada(s), ${event.data.fallidas} con error.`;
+      mensajeSync.textContent = `Sincronización en segundo plano: ${event.data.enviadas} enviada(s), ` +
+        `${event.data.fallidas} con error, ${event.data.rechazadas || 0} rechazada(s) por el servidor.`;
       renderizarBandeja();
     }
   });
