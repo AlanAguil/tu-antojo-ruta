@@ -24,7 +24,8 @@ function obtenerUbicacionActual(opcionesPersonalizadas) {
     {
       enableHighAccuracy: true,
       timeout: 8000,
-      maximumAge: 30000 // Acepta una lectura reciente de hasta 30 segundos
+      // 0: siempre una lectura nueva. Una lectura guardada podría venir de la tienda anterior
+      maximumAge: 0
     },
     opcionesPersonalizadas
   );
