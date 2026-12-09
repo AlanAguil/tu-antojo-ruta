@@ -103,8 +103,8 @@ if ('serviceWorker' in navigator) {
       .then((tiendas) => {
         tiendasActivas = tiendas.filter((tienda) => tienda.activo === true);
 
-        // Rebuilding the options clears the selection, so it is restored below
-        const previousSelection = selectTienda.value;
+        // Rehacer las opciones borra la selección; se restaura al final
+        const seleccionAnterior = selectTienda.value;
         selectTienda.length = 1;
         selectTienda.options[0].textContent = tiendasActivas.length === 0
           ? 'Sin tiendas en el catálogo local'
@@ -117,7 +117,7 @@ if ('serviceWorker' in navigator) {
           selectTienda.appendChild(opcion);
         });
 
-        selectTienda.value = buscarTiendaActiva(previousSelection) ? previousSelection : '';
+        selectTienda.value = buscarTiendaActiva(seleccionAnterior) ? seleccionAnterior : '';
       })
       .catch((error) => {
         console.error('[Modulo 3] No se pudo leer el catálogo de tiendas:', error);
