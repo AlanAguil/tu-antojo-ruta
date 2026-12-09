@@ -68,7 +68,9 @@ Responsable: Laura Lizet Pérez Bosques
 
 - **Android / Chrome:** captura `beforeinstallprompt`, guarda el evento y muestra el botón propio
   "Instalar App". Al aceptar o al dispararse `appinstalled`, el botón se oculta.
-- **iOS / Safari:** `esIos()` detecta iPhone, iPad o iPod por el `userAgent`, y `estaInstalada()`
+- **iOS / Safari:** `esIos()` detecta iPhone, iPad o iPod por el `userAgent`; como desde iPadOS 13
+  Safari se presenta como Mac, también cuenta como iPad un "Macintosh" con pantalla táctil
+  (`navigator.maxTouchPoints > 1`). `estaInstalada()`
   revisa `navigator.standalone` o `matchMedia('(display-mode: standalone)')`. Si es iOS y la app no
   está instalada, muestra las instrucciones manuales: Compartir → Agregar a inicio.
 - Registra `./sw.js` en el evento `load` usando `.then()` / `.catch()`.
@@ -77,28 +79,44 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v10` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
-| `catalogos-v10` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
-| `catalogos-v10` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
-| `imagenes-v10` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
-| `historial-v10` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
+| `app-shell-v11` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `catalogos-v11` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
+| `catalogos-v11` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
+| `imagenes-v11` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
+| `historial-v11` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
 
 - **Instalación:** `install` precachea el App Shell (`PRECACHE_URLS`) y llama a `skipWaiting()`.
 - **Control de versiones:** `activate` borra con `Promise.all()` toda caché que no esté en la lista
   blanca y después llama a `clients.claim()`. Para publicar una versión nueva basta con cambiar el
-  sufijo (`-v6` → `-v10`).
+  sufijo (`-v10` → `-v11`). Como el App Shell es Cache First, sin este cambio los teléfonos seguirían
+  usando los archivos JS viejos.
 - **TTL con `x-sw-timestamp`:** antes de guardar una respuesta, `crearRespuestaConTimestamp()` la
   reconstruye agregando la cabecera `x-sw-timestamp` con `Date.now()`. `esRespuestaFresca()` compara
   esa marca contra el TTL; si expiró (o no tiene marca) se vuelve a pedir a la red.
 - **FIFO:** después de guardar una imagen, `limpiarCacheLimitado()` elimina la entrada más antigua
-  (`keys[0]`) hasta dejar la caché de imágenes en 30 elementos. Solo se aplica a `imagenes-v10`.
-- **Solo respuestas 200:** las respuestas 404 o 500 no se guardan en caché.
+  (`keys[0]`) hasta dejar la caché de imágenes en 30 elementos. Solo se aplica a `imagenes-v11`.
+- **Solo respuestas 200:** las respuestas 404 o 500 no se guardan en caché. Si el servidor responde
+  con error y hay una copia vencida, se entrega la copia en lugar del error.
 - **Sin red (Cache First):** si la copia en caché expiró pero no hay red, se entrega esa copia
   vencida; si no existe ninguna, se regresa un JSON `{ error: true, mensaje: 'Servicio no disponible sin red' }`
   con estado 503.
+- **Sin red (App Shell):** una navegación a una URL que no está en caché (por ejemplo, con parámetros)
+  recibe `index.html`; cualquier otro recurso faltante regresa `Response.error()`.
 - **Sin red (Network First):** se usa la copia en caché solo si sigue dentro de su TTL; si no, se
   regresa un JSON `{ error: true, mensaje: ... }` con estado 503.
 - Solo se interceptan peticiones `GET`; los `POST` del Outbox pasan directo a la red.
+
+### Gestión de cuota (`app.js`)
+
+- **Uso visible:** `mostrarUsoAlmacenamiento()` consulta `navigator.storage.estimate()` (cachés +
+  IndexedDB, fotos incluidas) y lo muestra en la tarjeta de Sincronización cada vez que cambia la
+  bandeja. Arriba del 80 % avisa que conviene sincronizar y purgar el historial.
+- **Almacenamiento persistente:** con la app instalada, `solicitarAlmacenamientoPersistente()` llama
+  a `navigator.storage.persist()`. Sin esto el navegador puede borrar IndexedDB, con visitas pendientes
+  incluidas, cuando le falta espacio. Solo se pide instalada porque ahí Chrome lo concede sin preguntar.
+- **Límites de crecimiento:** FIFO de 30 imágenes en la caché, fotos comprimidas (RN-06) y purga
+  manual de las visitas sincronizadas (RN-07). Si aun así se llena, IndexedDB aborta la transacción y
+  `tx.onabort` rechaza la promesa (Módulo 2).
 
 ## Módulo 2 – Motor de Persistencia (IndexedDB + Patrón Outbox)
 

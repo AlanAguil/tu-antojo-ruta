@@ -32,7 +32,9 @@ window.addEventListener('appinstalled', () => {
 });
 
 function esIos() {
-  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+  // Desde iPadOS 13 Safari se presenta como Mac; se distingue porque tiene pantalla táctil
+  const ipadComoMac = /macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) || ipadComoMac;
 }
 
 function estaInstalada() {
@@ -43,6 +45,56 @@ function estaInstalada() {
 if (esIos() && !estaInstalada()) {
   document.getElementById('aviso-ios').hidden = false;
 }
+
+// Gestión de cuota: arriba de este porcentaje se avisa al preventista que libere espacio
+const UMBRAL_ALMACENAMIENTO = 0.8;
+
+function formatoMB(bytes) {
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+// Muestra cuánto ocupan las cachés e IndexedDB (fotos incluidas) contra la cuota del navegador
+function mostrarUsoAlmacenamiento() {
+  const info = document.getElementById('info-almacenamiento');
+
+  if (!navigator.storage || !navigator.storage.estimate) {
+    info.hidden = true;
+    return Promise.resolve();
+  }
+
+  return navigator.storage.estimate()
+    .then((estimacion) => {
+      const proporcion = estimacion.quota ? estimacion.usage / estimacion.quota : 0;
+      const casiLleno = proporcion >= UMBRAL_ALMACENAMIENTO;
+
+      info.textContent = `Almacenamiento: ${formatoMB(estimacion.usage)} de ${formatoMB(estimacion.quota)} ` +
+        `(${Math.round(proporcion * 100)} %).` +
+        (casiLleno ? ' Casi lleno: sincroniza y usa "Purgar Historial Sincronizado".' : '');
+      info.className = casiLleno ? 'almacenamiento-lleno' : '';
+      info.hidden = false;
+    })
+    .catch(() => {
+      info.hidden = true;
+    });
+}
+
+// Sin almacenamiento persistente el navegador puede borrar IndexedDB (con visitas pendientes) si
+// le falta espacio. Solo se pide con la app instalada: ahí Chrome lo concede sin preguntar
+function solicitarAlmacenamientoPersistente() {
+  if (!navigator.storage || !navigator.storage.persist || !estaInstalada()) {
+    return Promise.resolve(false);
+  }
+
+  return navigator.storage.persisted()
+    .then((yaPersistente) => yaPersistente || navigator.storage.persist())
+    .then((persistente) => {
+      console.log('Almacenamiento persistente:', persistente ? 'concedido' : 'no concedido');
+      return persistente;
+    })
+    .catch(() => false);
+}
+
+solicitarAlmacenamientoPersistente();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -480,6 +532,9 @@ function renderizarBandeja() {
         li.className = `estado-${visita.estatusSync}`;
         listaOutbox.appendChild(li);
       });
+
+      // Cada cambio en la bandeja (visita nueva, sincronización, purga) cambia el espacio usado
+      return mostrarUsoAlmacenamiento();
     })
     .catch((error) => {
       console.error('[Outbox] Error al renderizar la bandeja:', error);

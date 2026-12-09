@@ -3,10 +3,10 @@ importScripts('./db-helper.js');
 const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
 const ENDPOINT_VISITAS = `${URL_API}/visitas`;
 
-const CACHE_SHELL = 'app-shell-v10';
-const CACHE_CATALOGOS = 'catalogos-v10';
-const CACHE_IMAGENES = 'imagenes-v10';
-const CACHE_HISTORIAL = 'historial-v10';
+const CACHE_SHELL = 'app-shell-v11';
+const CACHE_CATALOGOS = 'catalogos-v11';
+const CACHE_IMAGENES = 'imagenes-v11';
+const CACHE_HISTORIAL = 'historial-v11';
 const LIMITE_IMAGENES = 30; 
 const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; 
 const TTL_PRODUCTOS = 12 * 60 * 60; 
@@ -92,7 +92,14 @@ self.addEventListener('fetch', (event) => {
 // Cache First simple del App Shell
 function cacheFirst(request) {
     return caches.match(request)
-        .then((cachedResponse) => cachedResponse || fetch(request));
+        .then((cachedResponse) => cachedResponse || fetch(request))
+        .catch(() => {
+            // Sin red y sin copia: una navegación (por ejemplo, index.html?origen=pwa) recibe el App Shell
+            if (request.mode === 'navigate') {
+                return caches.match('./index.html', { ignoreSearch: true });
+            }
+            return Response.error();
+        });
 }
 
 function limpiarCacheLimitado(nombreCache, maxElementos) {
@@ -150,7 +157,8 @@ function cacheFirstEvolucionado(request, nombreCache, ttlSegundos) {
             return fetch(request)
                 .then((respuestaRed) => {
                     if (respuestaRed.status !== 200) {
-                        return respuestaRed;
+                        // Un 404 o 500 no se guarda; si hay una copia vencida es mejor que el error
+                        return respuestaCache || respuestaRed;
                     }
 
                     return crearRespuestaConTimestamp(respuestaRed)
