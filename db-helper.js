@@ -48,9 +48,20 @@ function abrirDB() {
       }
     };
 
-    request.onsuccess = (event) => resolve(event.target.result);
+    request.onsuccess = (event) => {
+      const db = event.target.result;
+      // Si otra pestaña o el SW suben la versión, se cierra esta conexión para no bloquearla
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = (event) => reject(event.target.error);
+    request.onblocked = () => reject(new Error('La base de datos está abierta con una versión anterior. Cierra las otras pestañas.'));
   });
+}
+
+// Un abort (por ejemplo, cuota de almacenamiento llena) no dispara onerror, por eso se maneja aparte
+function rechazarAlAbortar(tx, reject) {
+  tx.onabort = (event) => reject(event.target.error || new Error('La transacción se canceló'));
 }
 
 // Se usa dentro de una transacción que ya incluye STORE_BITACORA
@@ -101,6 +112,7 @@ function guardarCatalogo(tipo, elementos) {
 
       tx.oncomplete = () => resolve(elementos.length);
       tx.onerror = (event) => reject(event.target.error);
+      rechazarAlAbortar(tx, reject);
     });
   });
 }
@@ -144,6 +156,7 @@ function guardarRegistro(datos, estado) {
 
       tx.oncomplete = () => resolve(registro);
       tx.onerror = (event) => reject(event.target.error);
+      rechazarAlAbortar(tx, reject);
     });
   });
 }
@@ -180,7 +193,7 @@ function obtenerPendientes() {
   ]).then((listas) => listas[0].concat(listas[1]));
 }
 
-function actualizarEstadoRegistro(folioLocal, nuevoEstado, mensajeError) {
+function actualizarEstadoRegistro(folioLocal, nuevoEstado, mensajeError, respuestaServidor) {
   return abrirDB().then((db) => {
     return new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_OUTBOX, STORE_BITACORA], 'readwrite');
@@ -204,6 +217,9 @@ function actualizarEstadoRegistro(folioLocal, nuevoEstado, mensajeError) {
         registro.estatusSync = nuevoEstado;
         if (nuevoEstado === ESTADOS.SINCRONIZADO) {
           registro.fechaSincronizacion = new Date().toISOString();
+          if (respuestaServidor) {
+            registro.respuestaServidor = respuestaServidor;
+          }
         }
 
         store.put(registro);
@@ -212,12 +228,14 @@ function actualizarEstadoRegistro(folioLocal, nuevoEstado, mensajeError) {
 
       tx.oncomplete = () => resolve(true);
       tx.onerror = (event) => reject(event.target.error);
+      rechazarAlAbortar(tx, reject);
     });
   });
 }
 
-function marcarSincronizada(folioLocal) {
-  return actualizarEstadoRegistro(folioLocal, ESTADOS.SINCRONIZADO);
+// Guarda también la respuesta del servidor, igual que el envío directo
+function marcarSincronizada(folioLocal, respuestaServidor) {
+  return actualizarEstadoRegistro(folioLocal, ESTADOS.SINCRONIZADO, null, respuestaServidor);
 }
 
 function marcarError(folioLocal, mensaje) {
@@ -247,6 +265,35 @@ function purgarSincronizados() {
 
       tx.oncomplete = () => resolve(eliminadas);
       tx.onerror = (event) => reject(event.target.error);
+      rechazarAlAbortar(tx, reject);
+    });
+  });
+}
+
+// Bitácora
+
+// Anota un evento propio de otro módulo (por ejemplo, 'visita_completada' del Módulo 4)
+function registrarEvento(folioLocal, evento, detalle) {
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_BITACORA], 'readwrite');
+      anotarEnBitacora(tx, folioLocal, evento, detalle);
+
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = (event) => reject(event.target.error);
+      rechazarAlAbortar(tx, reject);
+    });
+  });
+}
+
+function obtenerBitacora() {
+  return abrirDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_BITACORA], 'readonly');
+      const req = tx.objectStore(STORE_BITACORA).getAll();
+
+      req.onsuccess = (event) => resolve(event.target.result);
+      req.onerror = (event) => reject(event.target.error);
     });
   });
 }
@@ -263,5 +310,8 @@ const DBHelper = {
   obtenerPendientes: obtenerPendientes,
   marcarSincronizada: marcarSincronizada,
   marcarError: marcarError,
-  purgarSincronizados: purgarSincronizados
+  purgarSincronizados: purgarSincronizados,
+
+  registrarEvento: registrarEvento,
+  obtenerBitacora: obtenerBitacora
 };

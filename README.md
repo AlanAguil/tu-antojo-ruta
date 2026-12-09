@@ -6,13 +6,13 @@ Asignatura: Desarrollo de Aplicaciones Web Progresivas (PWA)
 
 ## Equipo y módulos
 
-| Módulo | Responsable | Archivos principales |
-|---|---|---|
-| 1 – Arquitectura Base, Cache API e Instalabilidad | Laura Lizet Pérez Bosques | `index.html`, `manifest.json`, `sw.js`, `app.js`, `styles.css`, `icons/` |
-| 2 – Motor de Persistencia (IndexedDB + Outbox) | Ximena Pulido Gutiérrez | `db-helper.js` |
-| 3 (parte 1) – Background Sync API | Alan Yahir Canchola Aguilar | `sw.js` (evento `sync`), `app.js` |
-| 3 (parte 2) – Cámara y GPS | Axel Solano Castillo | `camera-helper.js`, `geo-helper.js` |
-| 4 – Lógica de Negocio y Panel de Supervisión | Angel Gustavo Ortuño Rogel | `app.js` |
+| Módulo | Responsable | Usuario en GitHub | Archivos principales |
+|---|---|---|---|
+| 1 – Arquitectura Base, Cache API e Instalabilidad | Laura Lizet Pérez Bosques | `Laurapb0` | `index.html`, `manifest.json`, `sw.js`, `app.js`, `styles.css`, `icons/` |
+| 2 – Motor de Persistencia (IndexedDB + Outbox) | Ximena Pulido Gutiérrez | `XimenaPulido` | `db-helper.js` |
+| 3 (parte 1) – Background Sync API | Alan Yahir Canchola Aguilar | `AlanAguil` | `sw.js` (eventos `sync` y `message`), `app.js` |
+| 3 (parte 2) – Cámara y GPS | Axel Solano Castillo | `theisoluck` | `camera-helper.js`, `geo-helper.js` |
+| 4 – Lógica de Negocio y Panel de Supervisión | Angel Gustavo Ortuño Rogel | `AngelGUst` | `reglas-negocio.js`, `app.js` |
 
 ## Restricciones del proyecto
 
@@ -33,7 +33,9 @@ tu-antojo-ruta/
 ├── camera-helper.js   Módulo 3: cámara y compresión de foto
 ├── reglas-negocio.js  Módulo 4: precios, crédito e indicadores
 ├── styles.css
-└── icons/             icon-192.png, icon-512.png
+├── icons/             icon-192.png, icon-512.png
+├── imagenes/          Fotos de productos (caché de imágenes con FIFO)
+└── screenshots/       Capturas del manifest (instalación enriquecida)
 ```
 
 ## Módulo 1 – Arquitectura Base, Cache API e Instalabilidad
@@ -45,6 +47,7 @@ Responsable: Laura Lizet Pérez Bosques
 - Carga `styles.css` y los módulos JS en orden: `db-helper.js`, `geo-helper.js`, `camera-helper.js`, `reglas-negocio.js`, `app.js`.
 - Enlaza `manifest.json` y define `theme-color` (`#c0392b`).
 - Soporte iOS: `<link rel="apple-touch-icon">`, `apple-mobile-web-app-capable` y `apple-mobile-web-app-title`.
+  También `mobile-web-app-capable`, que Chrome pide para no marcar como obsoleta la etiqueta de Apple.
 - Incluye la etiqueta `<video autoplay playsinline muted>` que usa el módulo de cámara (`playsinline` evita que iOS abra el video en pantalla completa).
 
 ### Manifest (`manifest.json`)
@@ -57,7 +60,9 @@ Responsable: Laura Lizet Pérez Bosques
 | `display` | `standalone` |
 | `orientation` | `portrait` |
 | `theme_color` / `background_color` | `#c0392b` / `#ffffff` |
-| `icons` | PNG 192x192 (`any`) y 512x512 |
+| `id` | `./` |
+| `icons` | PNG 192x192 y 512x512 (`any`) |
+| `screenshots` | `movil.png` (`narrow`, 500x1082) y `escritorio.png` (`wide`, 1280x800) |
 
 ### Instalación (`app.js`)
 
@@ -72,21 +77,21 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v7` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
-| `catalogos-v7` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
-| `catalogos-v7` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
-| `imagenes-v7` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
-| `historial-v7` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
+| `app-shell-v10` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `catalogos-v10` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
+| `catalogos-v10` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
+| `imagenes-v10` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
+| `historial-v10` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
 
 - **Instalación:** `install` precachea el App Shell (`PRECACHE_URLS`) y llama a `skipWaiting()`.
 - **Control de versiones:** `activate` borra con `Promise.all()` toda caché que no esté en la lista
   blanca y después llama a `clients.claim()`. Para publicar una versión nueva basta con cambiar el
-  sufijo (`-v6` → `-v7`).
+  sufijo (`-v6` → `-v10`).
 - **TTL con `x-sw-timestamp`:** antes de guardar una respuesta, `crearRespuestaConTimestamp()` la
   reconstruye agregando la cabecera `x-sw-timestamp` con `Date.now()`. `esRespuestaFresca()` compara
   esa marca contra el TTL; si expiró (o no tiene marca) se vuelve a pedir a la red.
-- **FIFO:** `limpiarCacheLimitado()` elimina la entrada más antigua (`keys[0]`) hasta dejar la caché
-  de imágenes en 30 elementos. Solo se aplica a `imagenes-v7`.
+- **FIFO:** después de guardar una imagen, `limpiarCacheLimitado()` elimina la entrada más antigua
+  (`keys[0]`) hasta dejar la caché de imágenes en 30 elementos. Solo se aplica a `imagenes-v10`.
 - **Solo respuestas 200:** las respuestas 404 o 500 no se guardan en caché.
 - **Sin red (Cache First):** si la copia en caché expiró pero no hay red, se entrega esa copia
   vencida; si no existe ninguna, se regresa un JSON `{ error: true, mensaje: 'Servicio no disponible sin red' }`
@@ -111,12 +116,16 @@ que funciona tanto en la página como en el Service Worker (`importScripts('./db
 - Cada función abre la base con `abrirDB()` y envuelve su transacción en un `new Promise()`.
 - Las escrituras se resuelven en `tx.oncomplete` (la promesa solo se cumple cuando los datos ya
   quedaron escritos) y las lecturas en `req.onsuccess`. Los errores se rechazan en `tx.onerror` / `req.onerror`.
+- `rechazarAlAbortar()` agrega `tx.onabort` a cada escritura. Un aborto (por ejemplo, cuota de
+  almacenamiento llena) no dispara `onerror`; sin este manejador la promesa nunca terminaría.
+- `onversionchange` cierra la conexión si otra pestaña o el SW abren una versión nueva de la base,
+  y `onblocked` rechaza la apertura en lugar de quedarse esperando.
 
 | Store | keyPath | Índices | Contenido |
 |---|---|---|---|
 | `catalogos` | `[tipo, id]` | `por_tipo` | Establecimientos (`id = idTienda`) y productos (`id = sku`) para trabajar sin red |
 | `outbox_visitas` | `folioLocal` | `por_estatusSync` | Visitas completas (pedido, observación de anaquel, registro de visita) con su `estatusSync` |
-| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado: pendiente, sincronizado, error, purga_sincronizados |
+| `bitacora_local` | `id` (autoIncrement) | — | Registro de cada cambio de estado (pendiente, sincronizado, error, purga_sincronizados) y de cada visita cerrada (`visita_completada`, Módulo 4) |
 
 ### Estados de una visita (`estatusSync`)
 
@@ -154,9 +163,11 @@ El campo se llama `estatusSync`, como en la entidad `RegistroVisita` del documen
 | `registrarVisitaSincronizada(visita)` | visita | Guarda como `sincronizado` (POST exitoso) |
 | `obtenerVisitas(estado?)` | arreglo | Visitas de la bandeja; sin estado regresa todas |
 | `obtenerPendientes()` | arreglo | Visitas en `pendiente` y `error`, para reintentar el envío |
-| `marcarSincronizada(folio)` | `true` | Tras un envío exitoso (usa `actualizarEstadoRegistro`) |
+| `marcarSincronizada(folio, respuestaServidor)` | `true` | Tras un envío exitoso; guarda la respuesta del servidor |
 | `marcarError(folio, mensaje)` | `true` | Tras un envío fallido; el mensaje queda en la bitácora |
 | `purgarSincronizados()` | número eliminado | Botón "Purgar Historial Sincronizado" |
+| `registrarEvento(folio, evento, detalle)` | `true` | Anota en `bitacora_local` un evento de otro módulo |
+| `obtenerBitacora()` | arreglo | Todos los eventos de la bitácora (panel del Módulo 4) |
 
 ### Ejemplo
 
@@ -177,6 +188,13 @@ DBHelper.encolarVisita({
   como `sincronizado`. Si falla, se guarda como `pendiente` y se registra la etiqueta `sync-visitas`.
 - **Evento `sync` (`sw.js`):** procesa los pendientes con la pestaña cerrada y avisa a la página con
   `postMessage` (`OUTBOX_SINCRONIZADO`). Un indicador evita dos barridos a la vez.
+- **`postMessage` en los dos sentidos:** el botón "Sincronizar ahora" manda `SINCRONIZAR_AHORA` de la
+  página al SW; el SW hace el barrido y responde con `OUTBOX_SINCRONIZADO`. Sin `SyncManager` el botón
+  usa el respaldo de la página, así solo un contexto envía en cada navegador.
+- **Reintento del `sync`:** Chrome deja de reintentar una etiqueta después de varios fallos. Al abrir la
+  app y al volver la red, si quedan pendientes se registra `sync-visitas` otra vez.
+- **Error contra envío:** solo un fallo del `POST` marca la visita como `error`. Si el servidor la recibió
+  pero no se pudo marcar en IndexedDB, sigue pendiente y el servidor ignora el folio repetido.
 - **Respaldo sin `SyncManager` (Safari/iOS):** el evento `online` ejecuta `sincronizarPendientesFallback()`.
   Una visita sincronizada ya no cambia (RN-07) y el servidor ignora folios repetidos, así que no hay envíos duplicados.
 - **GPS (`geo-helper.js`):** pre-permiso antes del cuadro nativo, geocerca con Haversine (RN-02) y Plan B manual (RN-01).
@@ -185,6 +203,8 @@ DBHelper.encolarVisita({
 ## Módulo 4 – Lógica de negocio y panel de supervisión
 
 - `reglas-negocio.js`: precio por volumen (RN-03), límite de crédito (RN-04), pedido mínimo e indicadores del día.
+- La bitácora de visitas se lee y escribe solo con `DBHelper.registrarEvento()` y `DBHelper.obtenerBitacora()`.
+- Si un producto desaparece del catálogo nuevo, se quita del pedido en curso para poder recalcularlo.
 - Los catálogos se descargan de la API y se guardan en IndexedDB. Sin red se usa la copia local.
 - El rol Supervisor muestra indicadores, surtido consolidado y bitácora de visitas del día.
 - El panel también lista el historial guardado en el servidor (`GET /api/visitas`), servido con Network First.
