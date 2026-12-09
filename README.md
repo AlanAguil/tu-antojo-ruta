@@ -228,4 +228,7 @@ DBHelper.encolarVisita({
 - Si un producto desaparece del catálogo nuevo, se quita del pedido en curso para poder recalcularlo.
 - Los catálogos se descargan de la API y se guardan en IndexedDB. Sin red se usa la copia local.
 - El rol Supervisor muestra indicadores, surtido consolidado y bitácora de visitas del día.
+- Las visitas `rechazado` (el servidor respondió 4xx) se cuentan aparte en el panel y no suman a la
+  venta ni al surtido, porque no llegaron a la oficina; en la bitácora siguen apareciendo con su estado.
+  Si el rechazo ocurre al cerrar la visita, el mensaje muestra el motivo y pide reportarla a la oficina.
 - El panel también lista el historial guardado en el servidor (`GET /api/visitas`), servido con Network First.

@@ -226,3 +226,10 @@ main {
 #lista-bitacora .estado-error {
   color: #c0392b;
 }
+
+/* Rechazada por el servidor (4xx): ya no se reintenta */
+#lista-outbox .estado-rechazado,
+#lista-bitacora .estado-rechazado {
+  color: #7d3c98;
+  font-weight: bold;
+}

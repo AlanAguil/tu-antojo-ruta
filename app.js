@@ -1025,7 +1025,13 @@ if (navigator.onLine && !soportaBackgroundSync()) {
       .then((registro) => {
         reiniciarPedido();
         reiniciarModulo3();
-        mensajePedido.textContent = 'Visita ' + registro.folioLocal + ' guardada (' + registro.estatusSync + ').';
+        if (registro.estatusSync === 'rechazado') {
+          // Quedó guardada como evidencia, pero no se reintentará: hay que avisar a la oficina
+          mensajePedido.textContent = 'Visita ' + registro.folioLocal + ' rechazada por el servidor (' +
+            registro.motivoRechazo + '). Quedó guardada en la bandeja; repórtala a la oficina.';
+        } else {
+          mensajePedido.textContent = 'Visita ' + registro.folioLocal + ' guardada (' + registro.estatusSync + ').';
+        }
         return renderizarPanel();
       })
       .catch((error) => {
@@ -1059,7 +1065,8 @@ if (navigator.onLine && !soportaBackgroundSync()) {
       ['Anaqueles vacíos o invadidos', indicadores.anaquelCritico],
       ['Requieren mantenimiento', indicadores.mantenimiento],
       ['Pendientes de enviar (total)', contarEnOutbox(outbox, 'pendiente')],
-      ['Con error de envío (total)', contarEnOutbox(outbox, 'error')]
+      ['Con error de envío (total)', contarEnOutbox(outbox, 'error')],
+      ['Rechazadas por el servidor (total)', contarEnOutbox(outbox, 'rechazado')]
     ];
 
     const contenedor = document.getElementById('indicadores');
@@ -1160,7 +1167,12 @@ if (navigator.onLine && !soportaBackgroundSync()) {
         const visitasHoy = resultados[0]
           .filter((e) => e.evento === EVENTO_VISITA && esDeHoy(e.fecha))
           .map((e) => Object.assign({ folio: e.folioLocal, fecha: e.fecha }, e.detalle));
-        const indicadores = calcularIndicadores(visitasHoy);
+        // Una visita rechazada por el servidor no llegó a la oficina: no suma a la venta ni al surtido,
+        // aunque sigue apareciendo en la bitácora con su estado
+        const foliosRechazados = new Set(resultados[1]
+          .filter((v) => v.estatusSync === 'rechazado')
+          .map((v) => v.folioLocal));
+        const indicadores = calcularIndicadores(visitasHoy.filter((v) => !foliosRechazados.has(v.folio)));
 
         pintarIndicadores(indicadores, resultados[1]);
         pintarConsolidado(indicadores.productos);
