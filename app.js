@@ -755,28 +755,9 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     return elemento;
   }
 
+  // La bitácora pertenece al Módulo 2: se usa solo a través de DBHelper
   function registrarVisitaEnBitacora(folioLocal, resumen) {
-    return abrirDB().then((db) => {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction([STORE_BITACORA], 'readwrite');
-        anotarEnBitacora(tx, folioLocal, EVENTO_VISITA, resumen);
-
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = (event) => reject(event.target.error);
-      });
-    });
-  }
-
-  function leerBitacora() {
-    return abrirDB().then((db) => {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction([STORE_BITACORA], 'readonly');
-        const req = tx.objectStore(STORE_BITACORA).getAll();
-
-        req.onsuccess = (event) => resolve(event.target.result);
-        req.onerror = (event) => reject(event.target.error);
-      });
-    });
+    return DBHelper.registrarEvento(folioLocal, EVENTO_VISITA, resumen);
   }
 
   function mostrarCatalogos() {
@@ -787,12 +768,14 @@ if (navigator.onLine && !soportaBackgroundSync()) {
       .then((catalogos) => {
         tiendas = catalogos[0];
         productos = catalogos[1];
+        depurarCarrito();
         llenarProductos();
         return cargarTiendasModulo3();
       })
       .then(renderizarPedido);
   }
 
+  // Primero se pinta lo guardado en IndexedDB y, con red, se refresca sin hacer esperar
   function cargarCatalogos() {
     return mostrarCatalogos()
       .then(() => {
@@ -803,9 +786,16 @@ if (navigator.onLine && !soportaBackgroundSync()) {
               console.warn('[Modulo 4] No se pudo refrescar el catálogo:', error);
             });
         }
-        // The store selector belongs to Module 3; credit is checked once it is rebuilt
-        return cargarTiendasModulo3().then(renderizarPedido);
       });
+  }
+
+  // Si un producto desaparece del catálogo nuevo se quita del pedido, para poder recalcularlo
+  function depurarCarrito() {
+    Object.keys(carrito).forEach((sku) => {
+      if (!productos.find((p) => p.sku === sku)) {
+        delete carrito[sku];
+      }
+    });
   }
 
   function llenarProductos() {
@@ -825,7 +815,7 @@ if (navigator.onLine && !soportaBackgroundSync()) {
 
   function revisarCredito(total) {
     const tienda = buscarTienda(selectTienda.value);
-    // Credit stays blocked until there is a store whose limit can be checked
+    // El crédito sigue bloqueado mientras no haya una tienda con límite que revisar
     const permitido = creditoPermitido(total, tienda);
 
     selectMetodoPago.querySelector('option[value="credito"]').disabled = !permitido;
@@ -976,8 +966,12 @@ if (navigator.onLine && !soportaBackgroundSync()) {
         return enviarVisita(visita);
       })
       .then((registro) => {
-        // 5. Bitácora de visitas completadas
+        // 5. Bitácora de visitas completadas. La visita ya quedó guardada: si la bitácora falla
+        // no se reporta error, porque el usuario intentaría cerrar la misma visita otra vez
         return registrarVisitaEnBitacora(registro.folioLocal, resumirVisita(visita, tienda))
+          .catch((error) => {
+            console.warn('[Modulo 4] No se pudo anotar la visita en la bitácora:', error);
+          })
           .then(() => registro);
       });
   }
@@ -1123,7 +1117,7 @@ if (navigator.onLine && !soportaBackgroundSync()) {
     cargarHistorial(); // No se espera, para no retrasar el panel local
 
     return Promise.all([
-      leerBitacora(),
+      DBHelper.obtenerBitacora(),
       DBHelper.obtenerVisitas()
     ])
       .then((resultados) => {

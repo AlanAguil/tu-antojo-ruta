@@ -203,6 +203,8 @@ DBHelper.encolarVisita({
 ## Módulo 4 – Lógica de negocio y panel de supervisión
 
 - `reglas-negocio.js`: precio por volumen (RN-03), límite de crédito (RN-04), pedido mínimo e indicadores del día.
+- La bitácora de visitas se lee y escribe solo con `DBHelper.registrarEvento()` y `DBHelper.obtenerBitacora()`.
+- Si un producto desaparece del catálogo nuevo, se quita del pedido en curso para poder recalcularlo.
 - Los catálogos se descargan de la API y se guardan en IndexedDB. Sin red se usa la copia local.
 - El rol Supervisor muestra indicadores, surtido consolidado y bitácora de visitas del día.
 - El panel también lista el historial guardado en el servidor (`GET /api/visitas`), servido con Network First.
