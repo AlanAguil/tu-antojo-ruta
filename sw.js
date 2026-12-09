@@ -3,10 +3,10 @@ importScripts('./db-helper.js');
 const URL_API = 'https://tu-antojo-ruta-api.duckdns.org/api';
 const ENDPOINT_VISITAS = `${URL_API}/visitas`;
 
-const CACHE_SHELL = 'app-shell-v9';
-const CACHE_CATALOGOS = 'catalogos-v9';
-const CACHE_IMAGENES = 'imagenes-v9';
-const CACHE_HISTORIAL = 'historial-v9';
+const CACHE_SHELL = 'app-shell-v10';
+const CACHE_CATALOGOS = 'catalogos-v10';
+const CACHE_IMAGENES = 'imagenes-v10';
+const CACHE_HISTORIAL = 'historial-v10';
 const LIMITE_IMAGENES = 30; 
 const TTL_ESTABLECIMIENTOS = 24 * 60 * 60; 
 const TTL_PRODUCTOS = 12 * 60 * 60; 
@@ -156,13 +156,14 @@ function cacheFirstEvolucionado(request, nombreCache, ttlSegundos) {
                     return crearRespuestaConTimestamp(respuestaRed)
                         .then((respuestaConTimestamp) => {
                             return caches.open(nombreCache)
-                                .then((cache) => {
-                                    cache.put(request, respuestaConTimestamp.clone());
+                                .then((cache) => cache.put(request, respuestaConTimestamp.clone()))
+                                .then(() => {
+                                    // FIFO después de guardar, para contar también la imagen nueva
                                     if (nombreCache === CACHE_IMAGENES) {
-                                        limpiarCacheLimitado(nombreCache, LIMITE_IMAGENES);
+                                        return limpiarCacheLimitado(nombreCache, LIMITE_IMAGENES);
                                     }
-                                    return respuestaConTimestamp;
-                                });
+                                })
+                                .then(() => respuestaConTimestamp);
                         });
                 })
                 .catch(() => {
@@ -187,10 +188,8 @@ function networkFirstEvolucionado(request, nombreCache, ttlSegundos) {
                 return crearRespuestaConTimestamp(respuestaRed)
                     .then((respuestaConTimestamp) => {
                         return caches.open(nombreCache)
-                            .then((cache) => {
-                                cache.put(request, respuestaConTimestamp.clone());
-                                return respuestaConTimestamp;
-                            });
+                            .then((cache) => cache.put(request, respuestaConTimestamp.clone()))
+                            .then(() => respuestaConTimestamp);
                     });
             }
             return respuestaRed;

@@ -33,7 +33,9 @@ tu-antojo-ruta/
 ├── camera-helper.js   Módulo 3: cámara y compresión de foto
 ├── reglas-negocio.js  Módulo 4: precios, crédito e indicadores
 ├── styles.css
-└── icons/             icon-192.png, icon-512.png
+├── icons/             icon-192.png, icon-512.png
+├── imagenes/          Fotos de productos (caché de imágenes con FIFO)
+└── screenshots/       Capturas del manifest (instalación enriquecida)
 ```
 
 ## Módulo 1 – Arquitectura Base, Cache API e Instalabilidad
@@ -45,6 +47,7 @@ Responsable: Laura Lizet Pérez Bosques
 - Carga `styles.css` y los módulos JS en orden: `db-helper.js`, `geo-helper.js`, `camera-helper.js`, `reglas-negocio.js`, `app.js`.
 - Enlaza `manifest.json` y define `theme-color` (`#c0392b`).
 - Soporte iOS: `<link rel="apple-touch-icon">`, `apple-mobile-web-app-capable` y `apple-mobile-web-app-title`.
+  También `mobile-web-app-capable`, que Chrome pide para no marcar como obsoleta la etiqueta de Apple.
 - Incluye la etiqueta `<video autoplay playsinline muted>` que usa el módulo de cámara (`playsinline` evita que iOS abra el video en pantalla completa).
 
 ### Manifest (`manifest.json`)
@@ -57,7 +60,9 @@ Responsable: Laura Lizet Pérez Bosques
 | `display` | `standalone` |
 | `orientation` | `portrait` |
 | `theme_color` / `background_color` | `#c0392b` / `#ffffff` |
-| `icons` | PNG 192x192 (`any`) y 512x512 |
+| `id` | `./` |
+| `icons` | PNG 192x192 y 512x512 (`any`) |
+| `screenshots` | `movil.png` (`narrow`, 500x1082) y `escritorio.png` (`wide`, 1280x800) |
 
 ### Instalación (`app.js`)
 
@@ -72,21 +77,21 @@ Responsable: Laura Lizet Pérez Bosques
 
 | Caché | Recursos (ruta que contiene) | Estrategia (función) | TTL | Límite |
 |---|---|---|---|---|
-| `app-shell-v7` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
-| `catalogos-v7` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
-| `catalogos-v7` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
-| `imagenes-v7` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
-| `historial-v7` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
+| `app-shell-v10` | Vistas, estilos, iconos y módulos JS (precaché) | Cache First (`cacheFirst`) | — | — |
+| `catalogos-v10` | `/api/establecimientos` | Cache First con TTL (`cacheFirstEvolucionado`) | 24 h | — |
+| `catalogos-v10` | `/api/productos` | Cache First con TTL (`cacheFirstEvolucionado`) | 12 h | — |
+| `imagenes-v10` | `/imagenes/` con `request.destination === 'image'` | Cache First con TTL + FIFO (`cacheFirstEvolucionado`) | 12 h | 30 elementos |
+| `historial-v10` | `GET /api/visitas` | Network First (`networkFirstEvolucionado`) | 24 h (respaldo) | — |
 
 - **Instalación:** `install` precachea el App Shell (`PRECACHE_URLS`) y llama a `skipWaiting()`.
 - **Control de versiones:** `activate` borra con `Promise.all()` toda caché que no esté en la lista
   blanca y después llama a `clients.claim()`. Para publicar una versión nueva basta con cambiar el
-  sufijo (`-v6` → `-v7`).
+  sufijo (`-v6` → `-v10`).
 - **TTL con `x-sw-timestamp`:** antes de guardar una respuesta, `crearRespuestaConTimestamp()` la
   reconstruye agregando la cabecera `x-sw-timestamp` con `Date.now()`. `esRespuestaFresca()` compara
   esa marca contra el TTL; si expiró (o no tiene marca) se vuelve a pedir a la red.
-- **FIFO:** `limpiarCacheLimitado()` elimina la entrada más antigua (`keys[0]`) hasta dejar la caché
-  de imágenes en 30 elementos. Solo se aplica a `imagenes-v7`.
+- **FIFO:** después de guardar una imagen, `limpiarCacheLimitado()` elimina la entrada más antigua
+  (`keys[0]`) hasta dejar la caché de imágenes en 30 elementos. Solo se aplica a `imagenes-v10`.
 - **Solo respuestas 200:** las respuestas 404 o 500 no se guardan en caché.
 - **Sin red (Cache First):** si la copia en caché expiró pero no hay red, se entrega esa copia
   vencida; si no existe ninguna, se regresa un JSON `{ error: true, mensaje: 'Servicio no disponible sin red' }`
